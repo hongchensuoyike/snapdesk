@@ -39,7 +39,17 @@ pub fn header(s: &State, p: &Palette) -> El {
         format!("分屏已暂停：打开右侧「启用」开关后，按住 {hk} 才会显示叠加层。")
     };
     let subtitle = text(sub_text).font(font(12.5, 500.0)).color(if s.config.enabled { p.text_dim } else { p.amber });
-    let actions = row().gap(8.0).center_y().child(desktop_edit);
+    let can_delete = s.config.layouts.len() > 1;
+    let mut delete = row().key("delete-layout").role("button").label("删除当前策略").focusable(can_delete)
+        .h(36.0).px(10.0).radius(10.0).center().gap(5.0);
+    if can_delete {
+        delete = delete.fill(alpha(p.red, 0.0)).hover_fill(alpha(p.red, 0.12)).cursor(Cursor::Pointer)
+            .child(text("删除当前").font(font(12.0, 600.0)).color(p.text_dim))
+            .on_press(|s: &mut State| s.delete_layout());
+    } else {
+        delete = delete.disabled(true).child(text("删除当前").font(font(12.0, 600.0)).color(p.text_faint));
+    }
+    let actions = row().gap(8.0).center_y().child(delete).child(desktop_edit);
     let sub_row = row().w_full().gap(12.0).center_y().child(subtitle).child(el().grow(1.0)).child(actions);
 
     col().key("header").w_full().gap(8.0).child(title_row).child(sub_row)

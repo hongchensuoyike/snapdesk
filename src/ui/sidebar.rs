@@ -1,4 +1,4 @@
-//! 左侧栏：品牌、策略列表、新建/复制/删除、辅助功能权限卡片。
+//! 左侧栏：品牌、策略列表、新建、辅助功能权限卡片。
 
 use rune::{Cursor, El, ScrollSpec, col, el, row, text};
 
@@ -22,21 +22,6 @@ pub fn sidebar(s: &State, p: &Palette) -> El {
         .child(text("+  新建策略").font(font(13.0, 660.0)).color(rgb(168, 208, 255)));
     new_btn = new_btn.on_press(|s: &mut State| s.new_layout_on_desktop());
 
-    let can_delete = s.config.layouts.len() > 1;
-    let mut delete = row().key("delete-layout").role("button").label("删除当前策略").focusable(can_delete).h(34.0).px(10.0).radius(9.0).center().gap(5.0);
-    if can_delete {
-        delete = delete.fill(alpha(p.red, 0.0)).hover_fill(alpha(p.red, 0.12)).cursor(Cursor::Pointer)
-            .child(text("删除当前").font(font(12.0, 600.0)).color(p.text_dim))
-            .on_press(|s: &mut State| s.delete_layout());
-    } else {
-        delete = delete.disabled(true).child(text("删除当前").font(font(12.0, 600.0)).color(p.text_faint));
-    }
-    let dup = row().key("duplicate-layout").role("button").label("复制当前策略").focusable(true).h(34.0).px(10.0).radius(9.0).center().gap(5.0)
-        .fill(alpha(p.text, 0.0)).hover_fill(alpha(p.text, 0.07)).cursor(Cursor::Pointer)
-        .child(text("复制当前").font(font(12.0, 600.0)).color(p.text_dim))
-        .on_press(|s: &mut State| s.duplicate_layout());
-    let actions = row().w_full().gap(2.0).child(dup).child(delete).child(el().grow(1.0));
-
     let brand = row().w_full().gap(11.0).center_y()
         .child(el().size(36.0, 36.0).radius(11.0).gradient(rgb(82, 156, 255), rgb(38, 98, 220)).center().child(snap_glyph(&p, 20.0)))
         .child(col().gap(1.0)
@@ -57,7 +42,6 @@ pub fn sidebar(s: &State, p: &Palette) -> El {
             .child(section)
             .child(list_scroll)
             .child(new_btn)
-            .child(actions)
             .child(permission_card(s, p)))
 }
 

@@ -272,12 +272,6 @@ impl Config {
         idx
     }
 
-    /// 新建一套策略（从当前策略复制一份，名字和 id 自动取不重复的序号），并切为当前。
-    pub fn duplicate_active(&mut self) -> usize {
-        let src = self.active_layout().clone();
-        self.push_custom(src.zones)
-    }
-
     /// 新建一套空白策略（先放一个铺满工作区的兜底区域，编辑草稿从空白画布开始），并切为当前。
     pub fn new_blank_layout(&mut self) -> usize {
         self.push_custom(vec![zone(0.0, 0.0, 1.0, 1.0)])
@@ -485,10 +479,10 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_remove_and_normalize_keep_config_valid() {
+    fn new_blank_remove_and_normalize_keep_config_valid() {
         let mut c = Config::default();
         let first_name = c.active_layout().name.clone();
-        let idx = c.duplicate_active();
+        let idx = c.new_blank_layout();
         assert_eq!(idx, c.layouts.len() - 1);
         assert_ne!(c.active_layout().name, first_name);
         assert!(c.remove_active());

@@ -20,6 +20,11 @@ fn sidebar_clicks_switch_layouts_and_manage_layouts() {
     assert_eq!(rt.state.config.active_layout().name, "左右对半");
     assert_eq!(rt.state.config.layouts.len(), 6);
 
+    let (dl, _) = rt.presented("delete-layout").expect("删除按钮已显示");
+    let (ed, _) = rt.presented("desktop-edit").expect("全屏编辑按钮已显示");
+    assert!(dl[0] + dl[1] <= ed[0], "删除按钮应在全屏编辑左侧: delete={dl:?} edit={ed:?}");
+    assert!((dl[1] + dl[3] * 0.5 - (ed[1] + ed[3] * 0.5)).abs() < 1.0, "删除与全屏编辑应在同一行");
+
     rt.click("layout-item-2");
     step(&mut rt);
     assert_eq!(rt.state.config.active_layout().name, "三列并排");
@@ -30,21 +35,17 @@ fn sidebar_clicks_switch_layouts_and_manage_layouts() {
     assert_eq!(rt.state.config.active_layout().name, "自定义策略 7");
     assert_eq!(rt.state.name_edit.text, "自定义策略 7");
 
-    rt.click("duplicate-layout");
-    step(&mut rt);
-    assert_eq!(rt.state.config.layouts.len(), 8);
-    assert_eq!(rt.state.config.active_layout().name, "自定义策略 8");
-
-    rt.click("delete-layout");
-    step(&mut rt);
-    assert_eq!(rt.state.config.layouts.len(), 7);
-    assert_eq!(rt.state.config.active_layout().name, "自定义策略 7");
+    assert!(rt.find("duplicate-layout").is_none(), "复制按钮已删除");
 
     rt.click("delete-layout");
     step(&mut rt);
     assert_eq!(rt.state.config.layouts.len(), 6);
     assert_eq!(rt.state.config.active_layout().name, "上下对半");
     assert_eq!(rt.state.name_edit.text, "上下对半");
+
+    rt.click("delete-layout");
+    step(&mut rt);
+    assert_eq!(rt.state.config.layouts.len(), 5);
 }
 
 #[test]

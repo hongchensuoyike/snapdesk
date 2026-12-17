@@ -158,13 +158,6 @@ impl State {
         self.persist();
     }
 
-    pub fn duplicate_layout(&mut self) {
-        self.engine.cancel();
-        self.config.duplicate_active();
-        self.name_edit.replace_text(self.config.active_layout().name.clone());
-        self.persist();
-    }
-
     /// 「新建策略」：新增一套从整块工作区开始的策略，并直接进入桌面全屏蒙版编辑。
     pub fn new_layout_on_desktop(&mut self) {
         self.engine.cancel();
