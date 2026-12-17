@@ -1,67 +1,78 @@
-//! 主区顶部：可编辑的策略名称、说明文字、快捷键键帽、全屏编辑按钮与启用开关。
+//! 主区顶部：无边框的大标题、一句状态说明，右侧只留删除、全屏编辑和启用开关。
 
 use rune::tok::motion;
-use rune::{Align, Color, Cursor, El, col, el, row, text, text_input};
+use rune::{Align, Cursor, El, col, el, row, text, text_input};
 
 use crate::model::hotkey_label;
 use crate::state::State;
-use crate::ui::theme::{Palette, alpha, font, rgb, white};
-use crate::ui::widgets::{keycap, snap_glyph};
+use crate::ui::theme::{Palette, alpha, font, srgb, white};
+use crate::ui::widgets::{dot, keycap};
 
 pub fn header(s: &State, p: &Palette) -> El {
     let hk = hotkey_label(&s.config.hotkey);
-    let name_field = text_input(&s.name_edit, font(23.0, 730.0))
-        .key("layout-name").label("策略名称").w(330.0).h(42.0).px(10.0).radius(10.0)
-        .fill(p.field).border(1.0, p.border).focus_border(p.accent).color(p.text).align_y(Align::Center)
+    let name_field = text_input(&s.name_edit, font(27.0, 700.0))
+        .key("layout-name").label("策略名称").w(300.0).h(42.0).px(2.0).radius(8.0)
+        .fill(white(0.0)).border(1.0, white(0.0)).focus_border(white(0.0)).color(p.text).align_y(Align::Center)
         .placeholder("策略名称", p.text_faint)
         .on_edit(|s: &mut State| &mut s.name_edit)
         .on_input_change(|s: &mut State, _| s.rename_layout());
-    let desktop_edit = row().key("desktop-edit").role("button").label("在桌面上全屏编辑策略").focusable(true)
-        .h(36.0).px(12.0).radius(10.0).center_y().gap(7.0)
-        .fill(alpha(p.accent, 0.14)).border(1.0, alpha(p.accent, 0.55)).hover_fill(alpha(p.accent, 0.24)).cursor(Cursor::Pointer)
-        .on_press(|s: &mut State| s.edit_on_desktop())
-        .child(snap_glyph(p, 15.0))
-        .child(text("全屏编辑").font(font(12.5, 700.0)).color(rgb(188, 221, 255)));
 
-    let enable = enable_control(s.config.enabled, p);
-    let top_right = row().gap(10.0).center_y().child(keycap(&hk, p)).child(enable);
-    let title_row = row().w_full().gap(10.0).center_y()
-        .child(name_field).child(el().grow(1.0)).child(top_right);
-
-    let sub_text = if s.config.enabled {
-        format!("拖动任意窗口时按住 {hk} 显示这套策略，拖入高亮区域后松开即可吸附。")
-    } else {
-        format!("分屏已暂停：打开右侧「启用」开关后，按住 {hk} 才会显示叠加层。")
-    };
-    let subtitle = text(sub_text).font(font(12.5, 500.0)).color(if s.config.enabled { p.text_dim } else { p.amber });
     let can_delete = s.config.layouts.len() > 1;
     let mut delete = row().key("delete-layout").role("button").label("删除当前策略").focusable(can_delete)
-        .h(36.0).px(10.0).radius(10.0).center().gap(5.0);
+        .h(34.0).px(9.0).radius(8.0).center().fill(white(0.0));
     if can_delete {
-        delete = delete.fill(alpha(p.red, 0.0)).hover_fill(alpha(p.red, 0.12)).cursor(Cursor::Pointer)
-            .child(text("删除当前").font(font(12.0, 600.0)).color(p.text_dim))
-            .on_press(|s: &mut State| s.delete_layout());
+        delete = delete.hover_fill(srgb(37, 26, 29)).cursor(Cursor::Pointer)
+            .on_press(|s: &mut State| s.delete_layout())
+            .child(text("删除").font(font(12.0, 500.0)).color(p.text_faint));
     } else {
-        delete = delete.disabled(true).child(text("删除当前").font(font(12.0, 600.0)).color(p.text_faint));
+        delete = delete.disabled(true).child(text("删除").font(font(12.0, 500.0)).color(srgb(56, 59, 68)));
     }
-    let actions = row().gap(8.0).center_y().child(delete).child(desktop_edit);
-    let sub_row = row().w_full().gap(12.0).center_y().child(subtitle).child(el().grow(1.0)).child(actions);
 
+    let desktop_edit = row().key("desktop-edit").role("button").label("在桌面上全屏编辑策略").focusable(true)
+        .h(34.0).px(15.0).radius(9.0).center().gap(7.0)
+        .fill(p.accent).hover_fill(srgb(146, 172, 255)).cursor(Cursor::Pointer)
+        .on_press(|s: &mut State| s.edit_on_desktop())
+        .child(text("全屏编辑").font(font(12.5, 660.0)).color(p.on_accent));
+
+    let enable = enable_control(s.config.enabled, p);
+    let title_row = row().w_full().gap(8.0).center_y()
+        .child(name_field).child(el().grow(1.0))
+        .child(delete).child(desktop_edit).child(el().w(4.0)).child(enable);
+
+    let sub_row = subtitle_row(s, &hk, p);
     col().key("header").w_full().gap(8.0).child(title_row).child(sub_row)
 }
 
+/// 副标题同时承担状态行：默认是快捷键提示，有结果/暂停/权限问题时只显示那一条。
+fn subtitle_row(s: &State, hk: &str, p: &Palette) -> El {
+    let line = |c: rune::Color, tc: rune::Color, msg: String| {
+        row().key("subtitle").w_full().h(24.0).gap(8.0).center_y()
+            .child(dot(c, 6.0))
+            .child(text(msg).font(font(12.5, 500.0)).color(tc).max_lines(1))
+    };
+    if let Some(notice) = &s.notice {
+        return line(p.amber, p.amber, notice.clone());
+    }
+    if !s.status.message.is_empty() {
+        let (c, tc) = if s.status.ok { (p.green, srgb(164, 226, 194)) } else { (p.red, srgb(255, 154, 154)) };
+        return line(c, tc, s.status.message.clone());
+    }
+    if !s.config.enabled {
+        return line(p.amber, srgb(232, 190, 132), "分屏已暂停，打开右上角开关即可恢复".into());
+    }
+    row().key("subtitle").w_full().h(24.0).gap(8.0).center_y()
+        .child(keycap(hk, p))
+        .child(text("按住并拖动窗口，移入区域松开即可吸附").font(font(12.5, 500.0)).color(p.text_dim))
+}
+
 fn enable_control(on: bool, p: &Palette) -> El {
-    let knob = el().key("enable-knob").size(18.0, 18.0).radius(9.0).fill(Color::WHITE)
-        .absolute(if on { 21.0 } else { 3.0 }, 3.0);
-    let track = el().key("enable-switch").role("switch").label("启用分屏").checked(on).focusable(true)
-        .size(42.0, 24.0).radius(12.0)
-        .fill(if on { p.accent } else { rgb(44, 53, 70) })
-        .border(1.0, if on { alpha(white(1.0), 0.24) } else { p.border_strong })
+    let knob = el().key("enable-knob").size(17.0, 17.0).radius(8.5).fill(srgb(255, 255, 255))
+        .absolute(if on { 20.0 } else { 3.0 }, 3.0);
+    el().key("enable-switch").role("switch").label("启用分屏").checked(on).focusable(true)
+        .size(40.0, 23.0).radius(11.5)
+        .fill(if on { p.accent } else { srgb(48, 51, 60) })
+        .border(1.0, if on { alpha(white(1.0), 0.10) } else { white(0.03) })
         .motion(motion::SNAPPY)
         .on_press(|s: &mut State| s.toggle_enabled())
-        .child(knob);
-    let label = col().gap(1.0)
-        .child(text("启用分屏").font(font(12.5, 680.0)).color(if on { p.text } else { p.text_dim }))
-        .child(text(if on { "快捷键生效中" } else { "已暂停" }).font(font(11.0, 500.0)).color(if on { p.green } else { p.text_faint }));
-    row().gap(9.0).center_y().child(track).child(label)
+        .child(knob)
 }
