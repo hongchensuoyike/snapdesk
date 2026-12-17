@@ -9,7 +9,8 @@ pub const SNAP_TOL: f32 = 0.012;
 /// 拆分区域时允许的最小边长（一半不能小于它）。
 const MIN_SPLIT: f32 = 0.04;
 
-pub const DEFAULT_HOTKEY: &str = "ctrl+alt+s";
+/// 默认快捷键：同时按住 Control 和 Option（纯修饰键，不用再按字母键）。
+pub const DEFAULT_HOTKEY: &str = "ctrl+alt";
 
 pub fn default_hotkey() -> String { DEFAULT_HOTKEY.to_string() }
 fn default_version() -> u32 { 1 }
@@ -244,9 +245,7 @@ impl Config {
         &mut self.layouts[i]
     }
 
-    /// 新建一套策略（从当前策略复制一份，名字和 id 自动取不重复的序号），并切为当前。
-    pub fn duplicate_active(&mut self) -> usize {
-        let src = self.active_layout().clone();
+    fn push_custom(&mut self, zones: Vec<Zone>) -> usize {
         let mut n = self.layouts.len() + 1;
         loop {
             let id = format!("custom-{n}");
@@ -260,10 +259,21 @@ impl Config {
             name = format!("{base_name} ({k})");
             k += 1;
         }
-        self.layouts.push(Layout { id: format!("custom-{n}"), name, zones: src.zones });
+        self.layouts.push(Layout { id: format!("custom-{n}"), name, zones });
         let idx = self.layouts.len() - 1;
         self.active = self.layouts[idx].id.clone();
         idx
+    }
+
+    /// 新建一套策略（从当前策略复制一份，名字和 id 自动取不重复的序号），并切为当前。
+    pub fn duplicate_active(&mut self) -> usize {
+        let src = self.active_layout().clone();
+        self.push_custom(src.zones)
+    }
+
+    /// 新建一套空白策略（先放一个铺满工作区的兜底区域，编辑草稿从空白画布开始），并切为当前。
+    pub fn new_blank_layout(&mut self) -> usize {
+        self.push_custom(vec![zone(0.0, 0.0, 1.0, 1.0)])
     }
 
     /// 删除当前策略；只剩一套时拒绝。返回是否删除，成功后当前策略切到相邻一套。
@@ -306,7 +316,42 @@ impl Config {
     }
 }
 
-/// 把 Rune 快捷键字符串（如 ctrl+alt+s）排成 macOS 风格的键帽文字（如 ⌃⌥S）。
+/// 纯修饰键组合，例如同时按住 Control+Option。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModifierCombo {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub cmd: bool,
+}
+
+impl ModifierCombo {
+    /// 当前修饰键状态是否**恰好**等于这个组合（多按或少按一个修饰键都不算）。
+    pub fn matches(&self, ctrl: bool, alt: bool, shift: bool, cmd: bool) -> bool {
+        self.ctrl == ctrl && self.alt == alt && self.shift == shift && self.cmd == cmd
+    }
+
+    pub fn any(&self) -> bool { self.ctrl || self.alt || self.shift || self.cmd }
+}
+
+/// 解析「只由修饰键组成」的快捷键（如 ctrl+alt、option+cmd、ctrl+alt+shift）。
+/// 带普通按键的（ctrl+alt+s）或无法识别的返回 None，那种情况仍走 Rune 的 Carbon 全局快捷键。
+pub fn modifier_combo(accel: &str) -> Option<ModifierCombo> {
+    let mut combo = ModifierCombo { ctrl: false, alt: false, shift: false, cmd: false };
+    for part in accel.split('+') {
+        let part = part.trim().to_ascii_lowercase();
+        match part.as_str() {
+            "ctrl" | "control" => { if combo.ctrl { return None; } combo.ctrl = true; }
+            "alt" | "option" | "opt" => { if combo.alt { return None; } combo.alt = true; }
+            "shift" => { if combo.shift { return None; } combo.shift = true; }
+            "super" | "cmd" | "command" | "logo" | "meta" | "win" | "mod" => { if combo.cmd { return None; } combo.cmd = true; }
+            _ => return None,
+        }
+    }
+    combo.any().then_some(combo)
+}
+
+/// 把快捷键字符串（如 ctrl+alt 或 ctrl+alt+s）排成 macOS 风格的键帽文字（如 ⌃⌥ 或 ⌃⌥S）。
 pub fn hotkey_label(accel: &str) -> String {
     let mut out = String::new();
     for part in accel.split('+').map(|p| p.trim().to_ascii_lowercase()) {
@@ -441,8 +486,26 @@ mod tests {
 
     #[test]
     fn hotkey_labels_are_mac_style() {
+        assert_eq!(hotkey_label("ctrl+alt"), "⌃⌥");
         assert_eq!(hotkey_label("ctrl+alt+s"), "⌃⌥S");
         assert_eq!(hotkey_label("alt+super+space"), "⌥⌘Space");
         assert_eq!(hotkey_label("mod+shift+f"), "⌘⇧F");
+    }
+
+    #[test]
+    fn modifier_only_hotkeys_are_parsed_and_chords_are_left_to_rune() {
+        assert_eq!(DEFAULT_HOTKEY, "ctrl+alt");
+        let combo = modifier_combo("ctrl+alt").unwrap();
+        assert!(combo.matches(true, true, false, false));
+        assert!(!combo.matches(true, true, true, false));
+        assert!(!combo.matches(true, false, false, false));
+        assert!(modifier_combo("option+command").unwrap().matches(false, true, false, true));
+        assert!(modifier_combo("control+opt+shift").unwrap().matches(true, true, true, false));
+        assert_eq!(modifier_combo("ctrl+alt+s"), None);
+        assert_eq!(modifier_combo("ctrl+alt+space"), None);
+        assert_eq!(modifier_combo("ctrl+ctrl"), None);
+        assert_eq!(modifier_combo(""), None);
+        assert_eq!(modifier_combo("mod"), Some(ModifierCombo { ctrl: false, alt: false, shift: false, cmd: true }));
+        assert_eq!(Config::default().hotkey, "ctrl+alt");
     }
 }

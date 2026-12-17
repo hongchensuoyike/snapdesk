@@ -8,11 +8,18 @@
 
 #![allow(unsafe_code)]
 
+use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, CString, c_char, c_void};
-use std::ptr;
+use std::ptr::{self, NonNull};
+use std::sync::Arc;
 use std::time::Duration;
 
-use objc2_app_kit::NSEvent;
+use block2::RcBlock;
+use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
+use objc2_app_kit::{NSEvent, NSEventMask};
+
+use crate::model::ModifierCombo;
 
 type CFTypeRef = *const c_void;
 type CFStringRef = *const c_void;
@@ -469,6 +476,71 @@ fn ax_apply_frame(win: AXUIElementRef, target: [f64; 4]) -> Result<[f64; 4], Str
         if let Some(f) = ax_frame(win) { actual = f; }
     }
     Ok(actual)
+}
+
+// ----- 纯修饰键的按住式全局快捷键（⌃⌥，不需要辅助功能/输入监控权限） -----
+
+const MOD_SHIFT: u64 = 1 << 17;
+const MOD_CONTROL: u64 = 1 << 18;
+const MOD_OPTION: u64 = 1 << 19;
+const MOD_COMMAND: u64 = 1 << 20;
+
+thread_local! {
+    /// 监听 token 必须活到进程结束，否则 AppKit 会把监听一起移除。
+    static MODIFIER_MONITORS: RefCell<Vec<Retained<AnyObject>>> = const { RefCell::new(Vec::new()) };
+    /// 上一次回调的组合键状态，用来只在「刚按下 / 刚松开」时触发一次。
+    static MODIFIER_HOLD_ACTIVE: Cell<bool> = const { Cell::new(false) };
+}
+
+fn flags_for(flags: u64, combo: &ModifierCombo) -> bool {
+    combo.matches(flags & MOD_CONTROL != 0, flags & MOD_OPTION != 0, flags & MOD_SHIFT != 0, flags & MOD_COMMAND != 0)
+}
+
+fn dispatch_modifier_flags(combo: &ModifierCombo, callback: &Arc<dyn Fn(bool) + Send + Sync + 'static>, flags: u64) {
+    let down = flags_for(flags, combo);
+    let changed = MODIFIER_HOLD_ACTIVE.with(|active| {
+        let prev = active.get();
+        if prev == down { false } else { active.set(down); true }
+    });
+    if !changed { return; }
+    // 回调里即使 panic 也不能穿过 Objective-C 边界。
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| callback(down)));
+}
+
+/// 安装「只按住修饰键」的全局快捷键，例如同时按住 ⌃⌥（不需要按 S）。
+/// 用 NSEvent 的全局 + 本地 FlagsChanged 监听，只读修饰键状态、不拦截任何按键；
+/// callback(true) 表示组合键刚被完整按住，callback(false) 表示刚松开（多按/少按一个修饰键也算松开）。
+pub fn install_modifier_hold(combo: ModifierCombo, callback: Arc<dyn Fn(bool) + Send + Sync + 'static>) {
+    // 安装时如果组合键已经按着，就把它视为已激活，避免漏掉一次 press 后又重复触发。
+    let now = NSEvent::modifierFlags_class().0 as u64;
+    MODIFIER_HOLD_ACTIVE.with(|active| active.set(flags_for(now, &combo)));
+    let mask = NSEventMask::FlagsChanged;
+
+    let combo_global = combo;
+    let cb_global = callback.clone();
+    let global_block = RcBlock::new(move |event: NonNull<NSEvent>| {
+        // SAFETY: AppKit 在监听回调中传入当前事件的 NSEvent 指针；回调在主线程同步执行。
+        let flags = unsafe { event.as_ref() }.modifierFlags().0 as u64;
+        dispatch_modifier_flags(&combo_global, &cb_global, flags);
+    });
+    let combo_local = combo;
+    let cb_local = callback;
+    let local_block = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
+        // SAFETY: 同上；本地监听只观察，返回原事件让系统继续分发。
+        let flags = unsafe { event.as_ref() }.modifierFlags().0 as u64;
+        dispatch_modifier_flags(&combo_local, &cb_local, flags);
+        event.as_ptr()
+    });
+    // SAFETY: 两个 block 在调用后由 AppKit 复制持有；返回的 token 存进线程局部变量，随进程退出。
+    unsafe {
+        let global = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &global_block);
+        let local = NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &local_block);
+        MODIFIER_MONITORS.with(|monitors| {
+            let mut monitors = monitors.borrow_mut();
+            if let Some(token) = global { monitors.push(token); }
+            if let Some(token) = local { monitors.push(token); }
+        });
+    }
 }
 
 /// 指针下需要被吸附的窗口（按下快捷键的瞬间记下，或拖动结束的瞬间查找）。

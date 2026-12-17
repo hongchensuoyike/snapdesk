@@ -30,3 +30,4 @@ pub fn snap_under_pointer(_point: (f64, f64), _target: [f64; 4]) -> SnapResult {
 pub fn frontmost_app_name() -> String { String::new() }
 
 pub fn window_bounds_of_owner(_owner: &str) -> Vec<[f64; 4]> { Vec::new() }
+pub fn install_modifier_hold(_combo: crate::model::ModifierCombo, _callback: std::sync::Arc<dyn Fn(bool) + Send + Sync + 'static>) {}

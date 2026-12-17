@@ -1,6 +1,9 @@
 //! SnapDesk：仿 Windows 的自定义分屏策略工具（macOS 桌面，Rune 原生界面）。
 
+pub mod edit;
+pub mod edit_overlay;
 pub mod engine;
+pub mod engine_edit;
 pub mod model;
 pub mod native;
 pub mod overlay_view;

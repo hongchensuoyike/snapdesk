@@ -1,12 +1,15 @@
 //! SnapDesk 入口：一个 Rune 主窗口 + 每块屏幕一块点击穿透的叠加层 + 全局按住快捷键。
 
+use std::sync::Arc;
+
 use rune::{
     App, AppSpec, Display, DisplayTarget, GlobalShortcutEvent, KeyPolicy, OverlayInput, OverlayLevel,
     OverlayOptions, OverlayPlacement, OverlaySpec, RunOptions, Tx, WindowSpec,
 };
 
 use snapdesk::engine::{DisplayInfo, Engine};
-use snapdesk::model::Config;
+use snapdesk::model::{Config, modifier_combo};
+use snapdesk::native;
 use snapdesk::overlay_view::{OverlayUiState, OverlayView, overlay_poll, overlay_view};
 use snapdesk::state::{State, main_poll};
 use snapdesk::store;
@@ -89,11 +92,26 @@ fn main() {
     let factory_engine = engine.clone();
     // 仅在无窗口工具模式下跳过叠加层和 keep_running；真实运行会把所有屏幕的叠加层挂到主 App 上。
     rune::run_windows_with(RunOptions { accessory: false }, move |displays: &[Display]| {
-        let hotkey = if headless { Config::default().hotkey } else { store::load().hotkey };
+        let loaded = if headless { Config::default() } else { store::load() };
+        let hotkey = loaded.hotkey.clone();
+        let modifier_only = modifier_combo(&hotkey);
+        factory_engine.set_config(&loaded);
         let init_engine = factory_engine.clone();
-        let app = App::new_with(main_spec(), move || State::new(init_engine.clone(), headless))
-            .global_shortcut_hold(&hotkey, hotkey_handler);
+        // 默认快捷键是纯修饰键 ⌃⌥：用 NSEvent FlagsChanged 监听（没有普通按键可交给 Carbon）。
+        // 如果用户在 config.json 里改成了带普通按键的组合（如 ctrl+alt+space），仍走 Rune 的 Carbon 快捷键。
+        let mut app = App::new_with(main_spec(), move || State::new(init_engine.clone(), headless));
+        if modifier_only.is_none() {
+            app = app.global_shortcut_hold(&hotkey, hotkey_handler);
+        }
         let mut app = if headless { app } else { app.keep_running() };
+        if let Some(combo) = modifier_only {
+            if !headless {
+                let trigger_engine = factory_engine.clone();
+                native::install_modifier_hold(combo, Arc::new(move |down: bool| {
+                    if down { trigger_engine.shortcut_pressed(); } else { trigger_engine.shortcut_released(); }
+                }));
+            }
+        }
         if !headless {
             for (index, display) in displays.iter().enumerate() {
                 let info = display_info(index, display);

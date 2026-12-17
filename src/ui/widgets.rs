@@ -56,7 +56,7 @@ pub fn ghost_button(key: &str, label: &str, p: &Palette) -> El {
         .child(text(label).font(font(12.5, 600.0)).color(p.text_dim))
 }
 
-/// 快捷键键帽，例如 ⌃⌥S。
+/// 快捷键键帽，例如 ⌃⌥。
 pub fn keycap(label: &str, p: &Palette) -> El {
     row().key("hotkey-keycap").h(30.0).px(10.0).radius(8.0).center().fill(p.panel).border(1.0, p.border_strong)
         .child(text(label).font(font(13.0, 680.0)).color(p.text))

@@ -26,6 +26,7 @@ serde_json = "1"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSEvent"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry"] }
+block2 = "0.6"
 
 # 依赖只产出「行号表」级别的调试信息，节省磁盘并加快链接。
 [profile.dev.package."*"]

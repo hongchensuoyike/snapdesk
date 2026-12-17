@@ -21,7 +21,7 @@ fn demo_state(scene: &str) -> OverlayUiState {
         "quad" => (3, Some(1), "把窗口拖到高亮区域，松开鼠标即可吸附", false, None),
         "work" => (4, Some(2), "把窗口拖到高亮区域，松开鼠标即可吸附", false, None),
         "halves" => (0, Some(0), "把窗口拖到高亮区域，松开鼠标即可吸附", false, None),
-        "select" => (1, Some(0), "移动鼠标到目标区域，松开快捷键即可吸附", false, None),
+        "select" => (1, Some(0), "把鼠标移到另一个区域，松开即可吸附", false, None),
         "preview" => (2, Some(2), "叠加层预览 · 2.6 秒后自动关闭", true, None),
         "warning" => (0, None, "把窗口拖到高亮区域，松开鼠标即可吸附", false, Some("尚未授权「辅助功能」：请在 SnapDesk 主窗口中点「去授权」")),
         _ => (3, Some(0), "把窗口拖到高亮区域，松开鼠标即可吸附", false, None),
@@ -39,7 +39,7 @@ fn demo_state(scene: &str) -> OverlayUiState {
             hint: hint.into(),
             warning: warning.map(str::to_owned),
             preview,
-            hotkey: "ctrl+alt+s".into(),
+            hotkey: "ctrl+alt".into(),
         },
     }
 }

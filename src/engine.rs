@@ -72,6 +72,9 @@ struct Active {
     warning: Option<String>,
     /// Select 模式在按下快捷键的瞬间记下的目标窗口；Drag 模式为 None（松开鼠标时再找）。
     target: Option<TargetWindow>,
+    /// 按下快捷键时指针所在的区域：Select 模式松开时如果指针还在同一个区域，就当作误触取消，
+    /// 必须把鼠标移到另一个区域（或从区域外移进来）再松开才会吸附。
+    initial_hovered: Option<usize>,
 }
 
 enum Session {
@@ -102,12 +105,32 @@ struct SnapRequest {
 pub struct Engine {
     inner: Mutex<Inner>,
     overlays: Mutex<Vec<OverlaySlot>>,
+    /// 最近一次同步过来的配置快照：修饰键监听在快捷键回调里直接用它触发 begin。
+    config: Mutex<Config>,
 }
 
 impl Engine {
     pub fn new() -> Arc<Self> {
-        Arc::new(Self { inner: Mutex::new(Inner { session: Session::Idle, result: ResultInfo::default() }), overlays: Mutex::new(Vec::new()) })
+        Arc::new(Self {
+            inner: Mutex::new(Inner { session: Session::Idle, result: ResultInfo::default() }),
+            overlays: Mutex::new(Vec::new()),
+            config: Mutex::new(Config::default()),
+        })
     }
+
+    /// 主窗口每次保存/加载配置时同步一份给 Engine，供全局快捷键回调读取。
+    pub fn set_config(&self, config: &Config) {
+        if let Ok(mut current) = self.config.lock() { *current = config.clone(); }
+    }
+
+    /// 全局快捷键按下（纯修饰键监听或 Rune 快捷键回调的共同入口）。
+    pub fn shortcut_pressed(self: &Arc<Self>) {
+        let config = self.config.lock().map(|c| c.clone()).unwrap_or_default();
+        let _ = self.begin(&config);
+    }
+
+    /// 全局快捷键松开。
+    pub fn shortcut_released(&self) { self.release_hotkey(); }
 
     pub fn add_overlay(&self, info: DisplayInfo, handle: OverlayHandle<OverlayUiState>) {
         if let Ok(mut list) = self.overlays.lock() {
@@ -174,7 +197,7 @@ impl Engine {
                 (chrome.then_some(hov), chrome.then(|| "叠加层预览 · 2.6 秒后自动关闭".to_string()), true)
             }
             Mode::Drag => (chrome.then_some(a.hovered).flatten(), chrome.then(|| "把窗口拖到高亮区域，松开鼠标即可吸附".to_string()), false),
-            Mode::Select => (chrome.then_some(a.hovered).flatten(), chrome.then(|| "移动鼠标到目标区域，松开快捷键即可吸附".to_string()), false),
+            Mode::Select => (chrome.then_some(a.hovered).flatten(), chrome.then(|| "把鼠标移到另一个区域，松开即可吸附".to_string()), false),
         };
         OverlayView {
             visible: true,
@@ -212,6 +235,7 @@ impl Engine {
             inner.session = Session::Active(Active {
                 mode: if down { Mode::Drag } else { Mode::Select },
                 layout, hotkey: config.hotkey.clone(), display, pointer, hovered, warning, target,
+                initial_hovered: hovered,
             });
         }
         self.present();
@@ -232,6 +256,7 @@ impl Engine {
                 layout: config.active_layout().clone(),
                 hotkey: config.hotkey.clone(),
                 display, pointer, hovered: Some(0), warning: None, target: None,
+                initial_hovered: Some(0),
             });
         }
         self.present();
@@ -241,7 +266,7 @@ impl Engine {
     /// 快捷键松开：Select 会话立即吸附；Drag 会话忽略（以鼠标松开为准）。
     pub fn release_hotkey(&self) {
         let infos = self.infos();
-        let (request, no_target) = {
+        let (request, cancel) = {
             let Ok(mut inner) = self.inner.lock() else { return };
             let is_select = matches!(&inner.session, Session::Active(a) if matches!(a.mode, Mode::Select));
             if !is_select { return; }
@@ -259,13 +284,14 @@ impl Engine {
                 inner.session = Session::Active(a);
                 return;
             }
-            match a.target {
-                Some(target) => (Some(SnapRequest { layout: a.layout, display, hovered: a.hovered, pointer, target: Some(target) }), false),
-                None => (None, true),
+            if let Some(reason) = select_cancel_reason(a.target.is_some(), a.hovered, a.initial_hovered) {
+                (None, Some(reason))
+            } else {
+                (Some(SnapRequest { layout: a.layout, display, hovered: a.hovered, pointer, target: a.target }), None)
             }
         };
         self.hide_all();
-        if no_target { self.set_result(false, "已取消：按下快捷键时指针下没有可吸附的窗口".into()); }
+        if let Some(reason) = cancel { self.set_result(false, reason.to_string()); }
         if let Some(req) = request { self.perform_snap(req); }
     }
 
@@ -363,6 +389,16 @@ impl Engine {
             Err(err) => self.set_result(false, format!("吸附失败：{err}")),
         }
     }
+}
+
+/// Select 模式松开快捷键时是否应当取消（返回给状态行看的原因）；None 表示可以吸附。
+/// 纯修饰键快捷键很容易被顺手按到：松开时指针还在按下时的同一个区域，就当作误触取消；
+/// 必须把鼠标移到另一个区域（或从区域外移入某个区域）再松开才吸附。
+fn select_cancel_reason(has_target: bool, hovered: Option<usize>, initial_hovered: Option<usize>) -> Option<&'static str> {
+    if !has_target { return Some("已取消：按下快捷键时指针下没有可吸附的窗口"); }
+    if hovered.is_none() { return Some("已取消：没有移入任何区域"); }
+    if hovered == initial_hovered { return Some("已取消：把鼠标移到另一个区域后再松开"); }
+    None
 }
 
 fn snap_message(layout_name: &str, zone_idx: usize, target: [f64; 4], ok: &SnapOk) -> String {
@@ -469,6 +505,20 @@ mod tests {
         let clamped = SnapOk { app: "Safari".into(), actual: [0.0, 25.0, 1024.0, 975.0] };
         let msg = snap_message("左大右小", 1, target, &clamped);
         assert!(msg.contains("1024×975"), "{msg}");
+    }
+
+    #[test]
+    fn select_release_cancels_on_missing_target_gap_or_same_zone() {
+        assert_eq!(select_cancel_reason(false, Some(0), Some(0)), Some("已取消：按下快捷键时指针下没有可吸附的窗口"));
+        assert_eq!(select_cancel_reason(true, None, Some(0)), Some("已取消：没有移入任何区域"));
+        // 松开时还在按下时的同一个区域：当作误触（纯修饰键快捷键必须这样防误触）
+        assert_eq!(select_cancel_reason(true, Some(0), Some(0)), Some("已取消：把鼠标移到另一个区域后再松开"));
+        // 移到了另一个区域：吸附
+        assert_eq!(select_cancel_reason(true, Some(1), Some(0)), None);
+        // 按下时在区域外（例如窗口横跨空白），后来移入某个区域：吸附
+        assert_eq!(select_cancel_reason(true, Some(2), None), None);
+        // 按下时在区域 A，松开时移到了区域 B（哪怕 B 是别的区域）也吸附
+        assert_eq!(select_cancel_reason(true, Some(0), Some(1)), None);
     }
 
     #[test]

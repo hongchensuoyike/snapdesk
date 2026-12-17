@@ -35,7 +35,7 @@ cargo run --bin overlay-preview -- --snap snapshots/overlay-quad.png --scene qua
 - **吸附设置顺序是 尺寸→位置→尺寸**，必要时再 位置→尺寸 重试；目标 frame 以 AX 读回为准。全屏窗口先设 `AXFullScreen=false` 再等 320 ms。不要用 AppleScript/System Events 代替 AX。
 - **叠加层不能抢焦点、不能接收点击**：`OverlaySpec` 必须保持 `input: OverlayInput::None`、`keys: KeyPolicy::None`、`placement: FullScreen`、`level: AboveStatus`、`exclude_from_capture: true`、`prewarm: true`，且 `show()` 前先 `update()` 写入正确快照，避免第一帧空白。
 - **会话是显式状态机**：`Idle / Active(Mode::Drag | Select | Preview)`。Drag 在左键松开时吸附（忽略快捷键松开），目标窗口在松开瞬间用 `snap_under_pointer` 现场找；Select 在快捷键松开时吸附（若此时左键按下则转 Drag），目标窗口必须在 `Engine::begin` 里用 `native::target_at` 记下来（指针随后要移去选区域，松开时指针下的已不是目标窗口），用 `snap_target` 吸附；Preview 按时间轮播并在 `PREVIEW_DURATION` 后自动收尾。不要加散落的布尔量。
-- **全局快捷键用 Rune 的 `global_shortcut_hold`**（Carbon，无需辅助功能权限，按/抬都有事件），主窗口关闭后要能继续工作，所以 App 用 `keep_running`；headless 时不注册真实行为。
+- **默认全局快捷键是纯修饰键 `ctrl+alt`（⌃⌥，不按字母键）**：`model::modifier_combo` 识别纯修饰键字符串，`main.rs` 用 `native::install_modifier_hold` 装 NSEvent 全局+本地 `FlagsChanged` 监听（只读、不拦截按键，无需辅助功能/输入监控权限），回调里调 `Engine::shortcut_pressed/shortcut_released`（Engine 持有 `set_config` 同步的配置快照）。**必须保留 Select 模式的防误触规则**：松开时指针还在按下时的同一区域（`hovered == initial_hovered`）就取消、不吸附，因为 ⌃⌥ 很容易被顺手按到。`config.json` 的 `hotkey` 如果带普通按键（如 `ctrl+alt+space`，`modifier_combo` 返回 None），仍走 Rune `global_shortcut_hold`（Carbon）。主窗口关闭后要能继续工作，所以 App 用 `keep_running`；headless 时不装监听、不注册真实行为。
 - **文件尽量小**：单文件目标 ≤ 500 行（测试模块除外），按职责拆模块；改完跑 `cargo test` 和 `cargo check --all-targets`，不留警告。
 - **回答用户要说清楚哪些验证过**：无窗口快照和 `cargo test` 能验证 UI/几何/存储；`native_probe` 和合成鼠标/键盘事件可以验证 AX 吸附、全局快捷键、Select/Drag 两种吸附模式；真正的“人拖动窗口 + 辅助功能授权”仍需用户在桌面确认，不能假装测过。
 - **单实例只在非 headless 运行时启用**（`rune::single_instance("com.xduncle.snapdesk")`）；无窗口快照不要参与，否则正式版开着时无法生成快照。

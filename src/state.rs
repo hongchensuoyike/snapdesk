@@ -55,6 +55,7 @@ impl State {
         name_edit.replace_text(config.active_layout().name.clone());
         let trusted = if headless { true } else { native::is_trusted() };
         let status = engine.result();
+        engine.set_config(&config);
         Self {
             engine, config, selected_zone: 0, name_edit, drag: None, permission_trusted: trusted,
             notice: None, headless, status, scene: "default",
@@ -104,6 +105,7 @@ impl State {
     }
 
     pub fn persist(&mut self) {
+        self.engine.set_config(&self.config);
         if self.headless { return; }
         match store::save(&self.config) {
             Ok(()) => self.notice = None,
