@@ -6,27 +6,42 @@
 # 可用环境变量 MAC_APP_SIGN 指定身份；找不到身份时回退 ad-hoc。
 # 安装方式是先退出正在运行的旧版、删除整个旧 App，再装新版；不做原子交换，也不自动回滚。
 #
-#   ./scripts/install.command            构建 release 并安装、启动
-#   ./scripts/install.command --no-build 直接用已有的 target/release/snapdesk 安装
+#   ./scripts/install.command            快速构建（fast profile）并安装、启动
+#   ./scripts/install.command --release  用完整 LTO 的 release 构建（更小，但更慢）
+#   ./scripts/install.command --no-build 直接用已有构建产物安装（配合 --release 用 release）
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 build=1
+release=0
 for arg in "$@"; do
     case "$arg" in
         --no-build) build=0 ;;
+        --release) release=1 ;;
         *) echo "未知参数：$arg" >&2; exit 1 ;;
     esac
 done
+
+if [ "$release" -eq 1 ]; then
+    profile=release
+else
+    profile=fast
+fi
 
 [ "$(uname -s)" = Darwin ] || { echo "只支持 macOS" >&2; exit 1; }
 [ -x ../rune/scripts/mac-app ] || { echo "找不到 ../rune/scripts/mac-app（需要同级的 Rune 仓库）" >&2; exit 1; }
 
 if [ "$build" -eq 1 ]; then
-    echo "==> cargo build --release --bin snapdesk"
-    cargo build --release --bin snapdesk
+    echo "==> cargo build --profile $profile --bin snapdesk"
+    cargo build --profile "$profile" --bin snapdesk
+fi
+
+BIN="target/$profile/snapdesk"
+if [ ! -x "$BIN" ]; then
+    echo "错误：找不到 $BIN，请先去掉 --no-build 重新构建。" >&2
+    exit 1
 fi
 
 sign_identity="${MAC_APP_SIGN:-}"
@@ -85,5 +100,5 @@ exec ../rune/scripts/mac-app \
     --name SnapDesk \
     --id com.xduncle.snapdesk \
     --exe snapdesk \
-    --bin target/release/snapdesk \
+    --bin "$BIN" \
     --icon assets/icon.icns

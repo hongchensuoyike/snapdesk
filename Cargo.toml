@@ -41,3 +41,12 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 strip = true
+
+# 日常安装用的快速 profile：ThinLTO + 多 codegen-units + 增量，
+# 改代码后只需重编 SnapDesk 自身，避免每次对整个 Rune 做 fat LTO。
+[profile.fast]
+inherits = "release"
+lto = "thin"
+codegen-units = 16
+incremental = true
+strip = "symbols"
