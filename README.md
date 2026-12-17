@@ -15,7 +15,7 @@
 
    ```sh
    ./scripts/run-macos.command            # 直接 cargo run（开发用）
-   ./scripts/install.command              # 构建 release 并装到 ~/Applications/SnapDesk.app
+   ./scripts/install.command              # 构建 release，删除旧版后重装到 ~/Applications/SnapDesk.app
    ```
 
    首次构建要编译整棵 Rune（几分钟）；之后增量很快。`install.command` 装出的 `SnapDesk.app` 路径和 bundle id 固定，辅助功能授权可以一直沿用。
