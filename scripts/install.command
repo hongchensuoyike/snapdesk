@@ -77,7 +77,7 @@ function run(argv) {
 fi
 
 if [ -e "$LIVE_APP" ]; then
-    echo "==> 先删除旧版 $LIVE_APP（不保留回滚）"
+    echo "==> 先删除旧版 ${LIVE_APP}（不保留回滚）"
     rm -rf "$LIVE_APP"
 fi
 
