@@ -1,6 +1,6 @@
 # SnapDesk · agent rules
 
-macOS 上仿 Windows 的自定义分屏工具：Rune 原生界面（主窗口 + 每屏一个透明叠加层），Rust + 少量 macOS 原生 FFI。中文注释、中文提交信息。
+macOS 上仿 PowerToys FancyZones 的自定义分屏工具：Rune 原生界面（主窗口 + 每屏一个透明叠加层），Rust + 少量 macOS 原生 FFI。中文注释、中文提交信息。
 
 ## 命令
 
@@ -36,7 +36,7 @@ cargo run --bin editor-preview -- --snap snapshots/editor-layout.png --scene lay
 - **找窗口优先 CGWindowList，AX 只负责操作**：叠加层可见时 AX 命中测试会先撞到我们自己的 NSPanel，所以 `snap_under_pointer` 用 CGWindowList（过滤 layer 0、排除本进程 PID、alpha/尺寸过滤）找 PID 和 bounds，再用该 PID 的 AXWindows 匹配最接近的窗口。不改回 AX 命中测试作为主路径。
 - **吸附设置顺序是 尺寸→位置→尺寸**，必要时再 位置→尺寸 重试；目标 frame 以 AX 读回为准。全屏窗口先设 `AXFullScreen=false` 再等 320 ms。不要用 AppleScript/System Events 代替 AX。
 - **吸附叠加层不能抢焦点、不能接收点击**：吸附用的 `OverlaySpec` 必须保持 `input: OverlayInput::None`、`keys: KeyPolicy::None`、`placement: FullScreen`、`level: AboveStatus`、`exclude_from_capture: true`、`prewarm: true`，且 `show()` 前先 `update()` 写入正确快照，避免第一帧空白；`Engine::present` 在 `show()` 后还要通过 `OverlayHandle::window_number()` 调 `native::force_click_through` 强制 `ignoresMouseEvents=true` 兜底，确保低透明预览态也不挡下面窗口的鼠标。
-- **桌面全屏编辑器是另一块独立的交互式 `OverlaySpec`**（`snapdesk-editor`，`input: OverlayInput::All`、`keys: KeyPolicy::OnDemand`、`placement: FullScreen`、`level: AboveStatus`、`exclude_from_capture: true`、`prewarm: true`，只有进入编辑模式才显示，show 前先 update 再 request_keys）。不要把吸附叠加层改成可交互。交互必须仿 Windows FancyZones：指针所在区域里默认显示跟随指针的竖分割线，**按住 Shift 变横线**（poll 每 16 ms 用 `native::pointer_top_left` + `native::shift_down` 更新），**单击就在指针位置切开**；切错了不用右键，**按住拖动框选多个区域，松开自动合并**成包围矩形。
+- **桌面全屏编辑器是另一块独立的交互式 `OverlaySpec`**（`snapdesk-editor`，`input: OverlayInput::All`、`keys: KeyPolicy::OnDemand`、`placement: FullScreen`、`level: AboveStatus`、`exclude_from_capture: true`、`prewarm: true`，只有进入编辑模式才显示，show 前先 update 再 request_keys）。不要把吸附叠加层改成可交互。交互必须仿 PowerToys FancyZones：指针所在区域里默认显示跟随指针的竖分割线，**按住 Shift 变横线**（poll 每 16 ms 用 `native::pointer_top_left` + `native::shift_down` 更新），**单击就在指针位置切开**；切错了不用右键，**按住拖动框选多个区域，松开自动合并**成包围矩形。
 - **会话是显式状态机**：吸附会话是 `Idle / Active(Mode::Drag | Armed)`；桌面编辑器是与之互斥的独立 `EditState`（`edit.rs`，Engine 持有 `Option<EditState>`），确认保存只在事件处理/确认回调里通过 `ConfigStore::update` 写配置并回传 `EditOutcome`（失败时不提交，只带错误），主窗口 poll 只按 `ConfigStore::seq()` 同步视图并显示结果提示。Drag 在左键松开时吸附（忽略快捷键松开），目标窗口在松开瞬间用 `snap_under_pointer` 现场找。没在拖窗口时按下快捷键先什么都不显示（`BeginOutcome::NotDragging`），松开快捷键后进入 Armed 待拖拽态：低透明、点击穿透显示区域约 3 秒；左键按下时记录指针下的窗口，只有轮询发现同一进程窗口 frame 真的移动了才转 Drag，松开即吸附；普通单击/选文本/拖滚动条不触发吸附，也没拖动时单击会重置超时。不要再加叠加层预览模式（预览按钮/菜单项已删除）。不要加散落的布尔量。
 - **默认全局快捷键是纯修饰键 `ctrl+alt`（⌃⌥，不按字母键）**：`model::modifier_combo` 识别纯修饰键字符串，`main.rs` 用 `native::install_modifier_hold` 装 NSEvent 全局+本地 `FlagsChanged` 监听（只读、不拦截按键，无需辅助功能/输入监控权限），回调里调 `Engine::shortcut_pressed/shortcut_released`（Engine 从共享 `ConfigStore` 读最新配置快照）。**不要恢复“先按快捷键再选区域”的 Select 模式**；没拖窗口时按下快捷键不显示界面，松开后才进入 Armed 低透明预览，保证拖窗口时修饰键已经松开、不会变成 Control-click。`config.json` 的 `hotkey` 如果带普通按键（如 `ctrl+alt+space`，`modifier_combo` 返回 None），仍走 Rune `global_shortcut_hold`（Carbon）。主窗口关闭后要能继续工作，所以 App 用 `keep_running`；headless 时不装监听、不注册真实行为。
 - **系统栏与后台线程**：`menubar::TrayController` 拥有托盘图标和开机自启状态，订阅 `ConfigStore` 刷新菜单；配置变更回调和 `MenuOpened` 都发生在主线程。后台线程（启动同步、切换登录项）只写 `AtomicU8` 登录项状态，**不要**在后台线程调用 `Tray::set_menu` 等 AppKit 接口；菜单在下次主线程刷新或展开前更新。
