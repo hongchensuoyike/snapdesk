@@ -113,7 +113,8 @@ fn main() {
     let engine = Engine::new();
     let factory_engine = engine.clone();
     // 仅在无窗口工具模式下跳过叠加层和 keep_running；真实运行会把所有屏幕的叠加层挂到主 App 上。
-    rune::run_windows_with(RunOptions { accessory: false }, move |displays: &[Display]| {
+    // accessory=true：macOS 以菜单栏应用运行，不显示底部 Dock 图标，顶部状态栏图标仍可打开主窗口。
+    rune::run_windows_with(RunOptions { accessory: !headless }, move |displays: &[Display]| {
         let loaded = if headless { Config::default() } else { store::load() };
         let hotkey = loaded.hotkey.clone();
         let modifier_only = modifier_combo(&hotkey);
