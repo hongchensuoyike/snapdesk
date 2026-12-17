@@ -1,0 +1,32 @@
+//! 非 macOS 平台的空实现（本项目只面向 macOS 桌面）。
+
+#[derive(Clone, Debug)]
+pub struct SnapOk {
+    pub app: String,
+    pub actual: [f64; 4],
+}
+
+pub type SnapResult = Result<SnapOk, String>;
+
+pub fn is_trusted() -> bool { false }
+pub fn prompt_trust() -> bool { false }
+pub fn open_accessibility_settings() {}
+pub fn pointer_top_left() -> (f64, f64) { (0.0, 0.0) }
+pub fn left_mouse_down() -> bool { false }
+#[derive(Clone, Debug)]
+pub struct TargetWindow {
+    pub pid: i32,
+    pub bounds: [f64; 4],
+    pub owner: String,
+}
+
+pub fn target_at(_point: (f64, f64)) -> Option<TargetWindow> { None }
+pub fn snap_target(_target: &TargetWindow, _frame: [f64; 4]) -> SnapResult {
+    Err("仅支持 macOS".into())
+}
+pub fn snap_under_pointer(_point: (f64, f64), _target: [f64; 4]) -> SnapResult {
+    Err("仅支持 macOS".into())
+}
+pub fn frontmost_app_name() -> String { String::new() }
+
+pub fn window_bounds_of_owner(_owner: &str) -> Vec<[f64; 4]> { Vec::new() }

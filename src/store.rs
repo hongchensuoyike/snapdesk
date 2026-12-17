@@ -1,0 +1,81 @@
+//! 配置读写：~/Library/Application Support/SnapDesk/config.json，原子写入。
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use crate::model::Config;
+
+/// 配置目录；可用 SNAPDESK_CONFIG_DIR 覆盖（测试或临时配置用）。
+pub fn config_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("SNAPDESK_CONFIG_DIR") {
+        if !dir.is_empty() { return PathBuf::from(dir); }
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    home.join("Library").join("Application Support").join("SnapDesk")
+}
+
+pub fn config_path() -> PathBuf { config_dir().join("config.json") }
+
+/// 读取配置；文件缺失或损坏时退回内置预设（不覆盖损坏的文件，用户还能自己修）。
+pub fn load() -> Config { load_from(&config_path()) }
+
+pub fn load_from(path: &Path) -> Config {
+    match fs::read_to_string(path) {
+        Ok(text) => match serde_json::from_str::<Config>(&text) {
+            Ok(mut config) => { config.normalize(); config }
+            Err(err) => {
+                eprintln!("snapdesk: 配置文件无法解析（{}），先用内置预设：{err}", path.display());
+                Config::default()
+            }
+        },
+        Err(_) => Config::default(),
+    }
+}
+
+/// 原子写入：先写同目录临时文件再 rename。
+pub fn save(config: &Config) -> Result<(), String> { save_to(&config_path(), config) }
+
+pub fn save_to(path: &Path, config: &Config) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| format!("无法创建配置目录 {}：{e}", dir.display()))?;
+    }
+    let json = serde_json::to_string_pretty(config).map_err(|e| format!("序列化配置失败：{e}"))?;
+    write_atomic(path, json.as_bytes()).map_err(|e| format!("保存配置失败 {}：{e}", path.display()))
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, bytes)?;
+    fs::rename(&tmp, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trip_through_disk() {
+        let dir = std::env::temp_dir().join(format!("snapdesk-store-test-{}", std::process::id()));
+        let path = dir.join("nested").join("config.json");
+        let mut config = Config::default();
+        config.active = "preset-quad".into();
+        config.enabled = false;
+        config.active_layout_mut().name = "我的四宫格".into();
+        save_to(&path, &config).unwrap();
+        let loaded = load_from(&path);
+        assert_eq!(loaded, config);
+        assert!(!path.with_extension("json.tmp").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn broken_json_falls_back_to_default() {
+        let dir = std::env::temp_dir().join(format!("snapdesk-store-broken-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        fs::write(&path, "{ not json").unwrap();
+        assert_eq!(load_from(&path), Config::default());
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

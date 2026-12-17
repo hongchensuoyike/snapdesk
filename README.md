@@ -1,0 +1,132 @@
+# SnapDesk · macOS 自定义分屏策略
+
+用 Rust + [Rune](../rune) 写的 macOS 桌面分屏工具，交互仿 Windows 的 Snap 分屏：
+
+- **拖动窗口时按住全局快捷键**（默认 `⌃⌥S`）：每块屏幕立即出现当前分屏策略的叠加层，显示所有吸附区域；
+- **把窗口拖进高亮区域后松开鼠标**：窗口自动吸附到该区域（由系统「辅助功能」API 移动/缩放其他 App 的窗口）；
+- **没在拖窗口时按住快捷键**：先把鼠标放在要吸附的窗口上，按住快捷键后叠加层保持显示；把鼠标移到目标区域上再松开快捷键，刚才指针下的那个窗口就吸附过去；
+- **自定义分屏策略**：内置 6 套（左右对半、左大右小、三列并排、四宫格、主工作区、上下对半），可新建/复制/删除策略，随意拆分、移动、缩放区域并自动保存；叠加层永远显示当前选中的那一套。
+
+## 使用
+
+1. **安装并打开**
+
+   ```sh
+   ./scripts/run-macos.command            # 直接 cargo run（开发用）
+   ./scripts/install.command              # 构建 release 并装到 ~/Applications/SnapDesk.app
+   ```
+
+   首次构建要编译整棵 Rune（几分钟）；之后增量很快。`install.command` 装出的 `SnapDesk.app` 路径和 bundle id 固定，辅助功能授权可以一直沿用。
+
+2. **授权「辅助功能」**
+
+   macOS 不允许普通 App 移动别的 App 的窗口，必须由用户在 **系统设置 → 隐私与安全性 → 辅助功能** 里打开 SnapDesk 的开关（App 左上角状态卡片的「去授权」会弹出系统提示并打开设置页；授权后回到 SnapDesk 点「重新检查」，一般 1 秒内会自动变成绿色已授权）。
+
+   - 用 `SnapDesk.app` 运行时，列表里勾选 **SnapDesk**；
+   - 用 `cargo run` / `run-macos.command` 运行时，权限属于启动它的终端（或 `snapdesk` 二进制），重新编译后系统可能要求重新勾选。日常使用建议 `install.command`。
+
+3. **分屏**
+
+   - 按住任意窗口的标题栏开始拖动 → 按住 `⌃⌥S`（按住不放）→ 屏幕上出现当前策略的区域卡片 → 继续拖着窗口，指针进入哪个区域哪个区域就高亮 → **松开鼠标**，窗口吸附到该区域；拖到空白处或菜单栏/Dock 上松开会取消。
+   - 或者不拖窗口：先把鼠标放在要吸附的窗口上 → 按住 `⌃⌥S`（叠加层出现，同时记下指针下的窗口）→ 把鼠标移到目标区域 → **松开快捷键**，刚才那个窗口吸附过去。
+   - 叠加层默认出现在指针所在的那块屏幕；多屏时每块屏幕都会显示区域，但提示条和高亮只跟随指针。
+
+4. **编辑策略**（主窗口）
+
+   - 左侧列表点击切换当前策略；「新建策略」会复制当前策略并起名「自定义策略 N」；名称可直接在右上角输入框改。
+   - 画布里点击区域选中；**拖动区域移动**（会磁吸到屏幕边缘、中线和其他区域边缘）；拖右下角的蓝色手柄**缩放**。
+   - 工具栏：**左右拆分** / **上下拆分** 把选中区域对半切开；**添加区域** 把面积最大的区域沿长边对半切；**删除区域**（至少保留一个）。
+   - 右侧「预览叠加层」会在真实桌面上显示 2.6 秒叠加层并自动轮播高亮各区域，不需要拖窗口就能看效果。
+   - 右上角「启用分屏」开关可以临时暂停全局快捷键。
+   - 所有修改立即原子写入 `~/Library/Application Support/SnapDesk/config.json`。设置环境变量 `SNAPDESK_CONFIG_DIR` 可换目录；删掉该文件重启即可回到内置预设。快捷键可在 JSON 里改 `hotkey`（Rune 快捷键格式，例如 `ctrl+alt+space`、`alt+cmd+s`），重启生效。
+
+## 当前限制 / 说明
+
+- 只支持 macOS（macOS 13+）。Windows/Linux 只有空实现方便编译检查。
+- 必须授予「辅助功能」权限；不授权也能显示叠加层和预览，但无法移动窗口，叠加层顶部会显示黄色权限提示。
+- 叠加层是一块非激活、点击穿透、置顶且不进入录屏/截图的 `NSPanel`（Rune `OverlaySpec`），所以系统截图或录屏里看不到叠加层是正常的。
+- 某些 App 的窗口有最小尺寸/宽高比限制（或拒绝被移动）：吸附后会读取真实 frame，若和目标差超过 3 pt，状态行会显示实际尺寸；完全失败会显示原因。
+- 全屏（独立 Space）里的窗口会先退出全屏再吸附；动画期间可能一次设不到位，重试两轮后仍以实际 frame 为准。
+- 没有实现菜单栏图标、开机自启和快捷键录制界面；关闭主窗口后应用保留在 Dock（`keep_running`），点 Dock 图标重新打开，`⌘Q` 退出。
+- 显示器热插拔后叠加层不会自动增删，换显示器后重启一下 SnapDesk 即可；同一时间只跑一个实例（非打包运行用 `single_instance` 保证）。
+- 区域允许重叠（命中时选面积最小的区域），但预设都互不重叠。
+- 拖动窗口时全局快捷键由 Carbon `RegisterEventHotKey` 独占注册，若和其他 App 冲突会注册失败（stderr 会打印错误）。默认 `⌃⌥S` 一般不会冲突。
+
+## 代码结构
+
+```
+src/
+  model.rs          区域/布局/配置数据、6 套预设、拆分、磁吸移动/缩放、命中测试（纯逻辑 + 测试）
+  store.rs          ~/Library/Application Support/SnapDesk/config.json 读写（原子写 + 测试）
+  engine.rs         会话状态机 Idle → Active(Drag|Select|Preview) → Idle；叠加层快照、吸附编排（+ 纯几何测试）
+  overlay_view.rs   叠加层 Rune 视图（区域卡片、高亮、提示条、权限警告；+ 无窗口渲染测试）
+  state.rs          主窗口 State、所有界面动作、快捷键回调、拖拽逻辑、主窗口 poll
+  main.rs           App 装配：主窗口 + 每屏一个 OverlaySpec + global_shortcut_hold + 单实例
+  native/macos.rs   唯一放 unsafe 的地方：AXUIElement 移动/缩放窗口、CGWindowList 找指针下窗口、NSEvent 读鼠标
+  native/stub.rs    非 macOS 空实现
+  ui/               Rune 主界面（theme / widgets / sidebar / header / editor / main_view）
+  ui/tests.rs       主界面无窗口交互测试（点击切换策略、拆分/删除、拖拽区域、缩放手柄）
+  bin/overlay_preview.rs   叠加层设计预览工具（假桌面 + --snap 快照）
+  bin/native_probe.rs      原生诊断工具（列窗口、验证 AX 吸附；不会动别的 App 的窗口）
+scripts/            run-macos.command / install.command / make-icon.command
+assets/             app-icon.svg / icon.icns
+snapshots/          无窗口快照（UI 验收用）
+```
+
+### 一次吸附的流程
+
+1. `global_shortcut_hold` 收到 Pressed → `Engine::begin` 读全局鼠标位置与左键状态，生成会话快照并 `show()` 所有叠加层。
+   - 鼠标左键已经按着 → **Drag** 模式（正在拖窗口）；
+   - 左键没按 → **Select** 模式，这时用 `native::target_at` 记下**按下快捷键瞬间**指针下的窗口（随后指针要移到区域上，窗口已不在指针下）。
+2. 叠加层 `poll` 每 16 ms 通过 `NSEvent` 读指针位置 / 左键状态：更新指针所在屏幕与高亮区域；只有快照变化才重绘。
+3. 拖动模式下左键松开（或选择模式下快捷键松开）→ 会话回到 Idle、隐藏叠加层 → 执行吸附：
+   - Drag：目标是松开瞬间指针下的窗口（被拖动的窗口就在指针下），用 `native::snap_under_pointer`；
+   - Select：目标是开始时记下的窗口，用 `native::snap_target`；
+   - 两者都走同一段原生逻辑：
+     - `CGWindowListCopyWindowInfo` 按屏幕坐标找指针下最上层、layer 0、非本进程的窗口（只读 PID/owner/bounds，不需要录屏权限）；
+     - 用该 PID 建 `AXUIElement`，在 `AXWindows` 里找 bounds 最接近的窗口（取不到就退回 `AXFocusedWindow`）；
+     - 按 尺寸→位置→尺寸 设置 `AXSize`/`AXPosition`，读回实际 frame，必要时重试一轮；全屏窗口先清 `AXFullScreen`。
+4. 结果写入 `Engine::result`，主窗口 700 ms 轮询一次同步到状态行。
+
+## 开发与自检
+
+```sh
+cargo check --all-targets
+cargo test                                       # 27 个测试：模型/存储/几何/叠加层渲染 + 主界面点击与拖拽交互
+cargo run --bin snapdesk -- --list-scenes
+cargo run --bin snapdesk -- --snap snapshots/main-default.png --scene default --settle --scale 2
+for scene in focus custom denied disabled snapped failed; do
+  cargo run --bin snapdesk -- --snap "snapshots/main-$scene.png" --scene "$scene" --settle --scale 2
+done
+cargo run --bin snapdesk -- --snap snapshots/main-small.png --scene default --settle --scale 2 --size 1100x760
+cargo run --bin overlay-preview -- --list-scenes
+for scene in halves quad work select preview warning; do
+  cargo run --bin overlay-preview -- --snap "snapshots/overlay-$scene.png" --scene "$scene" --settle --scale 2
+done
+./scripts/make-icon.command                      # 从 SVG 重新生成 icns
+```
+
+无窗口运行（带 `--snap`/`--tree` 等参数）不创建真实叠加层、不读写用户配置，使用内置预设，保证快照可复现。
+
+### 原生部分怎么验证
+
+原生功能需要本机已给终端 / 二进制授予「辅助功能」权限。`native_probe` 只列出窗口或吸附指定进程名的窗口，不会碰其它 App：
+
+```sh
+cargo build --bin overlay-preview --bin native_probe
+./target/debug/overlay-preview &                     # 开一个 960×600 测试窗口
+./target/debug/native_probe overlay-preview          # 打印权限、鼠标位置、该进程窗口
+./target/debug/native_probe overlay-preview --snap   # 把窗口吸附到 [40,80,720,520] 并读回真实 bounds
+```
+
+本机已经用合成鼠标/键盘事件走通过完整链路：
+
+- **Select 模式**：主窗口关掉（`keep_running` 仍在跑）→ 指针放进测试窗口 → 合成按下 `⌃⌥S` → 出现 layer 26、全屏 1710×1107 的叠加层窗口 → 指针移到左半区 → 松开快捷键 → 测试窗口变成 `[0,34,855,991]`（正好是工作区左半边），叠加层消失。
+- **Drag 模式**：合成按住标题栏把测试窗口拖到 `[669,461,960,600]` → 按住鼠标期间合成按下 `⌃⌥S` → 出现叠加层（主窗口仍在）→ 先松开快捷键，叠加层保持 → 指针在右半区松开鼠标 → 测试窗口变成 `[855,34,855,991]`（工作区右半边），叠加层消失。
+- **预览按钮**：真实窗口里点击「预览叠加层」→ 出现全屏叠加层窗口，约 2.6 秒后自动消失。
+
+## 规则
+
+- `../rune` 是上游框架，**只读**，不在里面改代码或留脏文件。
+- 所有 `unsafe` 只允许出现在 `src/native/macos.rs`（系统 API 桥接），并写清 SAFETY 注释；业务逻辑和 UI 保持安全 Rust。
+- 见 `AGENTS.md`。
