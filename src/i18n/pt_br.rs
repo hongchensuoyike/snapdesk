@@ -60,6 +60,7 @@ pub static TABLE: &[(Key, &str)] = &[
     (Key::OverlayPermission, "Permissão necessária"),
     (Key::OverlayHintDrag, "Arraste a janela até a zona destacada e solte para encaixar"),
     (Key::OverlayHintSelect, "Mova o ponteiro para outra zona e solte para encaixar"),
+    (Key::OverlayHintArmed, "Arraste uma janela para uma zona e solte para encaixar"),
     (Key::OverlayWarningPermission, "Acessibilidade não autorizada: clique em “Autorizar” na janela do SnapDesk"),
     (Key::EditHint, "Mover: prévia · Clique: dividir · Shift: horizontal · Arrastar: selecionar e mesclar"),
     (Key::EditDirectionH, "Direção da divisão: horizontal (Shift)"),

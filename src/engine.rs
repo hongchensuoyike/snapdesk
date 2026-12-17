@@ -1,7 +1,9 @@
 //! 分屏引擎：全局快捷键触发的叠加层会话、悬停区域追踪、松开吸附。
 //!
-//! 会话是一个显式状态机：Idle → Active → Idle。
-//! 快捷键只在正在拖动窗口（左键按住）时生效；没有拖动窗口时按快捷键不显示叠加层。
+//! 会话是一个显式状态机：Idle → Active(Drag | Armed) → Idle。
+//! - 拖动窗口时按住快捷键：立即显示叠加层（Drag），松开鼠标吸附；
+//! - 没拖窗口时点按快捷键：松开快捷键后进入 Armed 待拖拽态，低透明、点击穿透地显示区域，
+//!   随后直接拖窗口，检测到窗口真的移动后再高亮并松开吸附。
 //! 主窗口（或 overlay 的 poll）通过 Engine 的方法推进状态；真正的指针/AX 调用在 native 里，
 //! 这里只做几何与流程编排。
 
@@ -13,11 +15,13 @@ use rune::{OverlayHandle, Tx};
 use crate::engine_edit::EditorHub;
 use crate::i18n::{Key, Lang, tf, tr};
 use crate::model::{Config, Layout, Zone, display_name};
-use crate::native::{self, SnapOk};
+use crate::native::{self, SnapOk, TargetWindow, rules};
 use crate::overlay_view::{OverlayUiState, OverlayView};
 use crate::store::ConfigStore;
 
 pub const POLL_INTERVAL: Duration = Duration::from_millis(16);
+/// 待拖拽态（Armed）在用户没开始拖窗口时保持多久：约 3 秒，按当前屏幕叠加层的 16 ms 轮询计数。
+const ARMED_TIMEOUT_TICKS: u32 = 188;
 
 /// 每块屏幕在引擎里的注册信息。frame 是全局左上原点的屏幕边界（点），
 /// work 是叠加层本地坐标里的可用工作区 [x, y, w, h]（点，不含菜单栏和 Dock）。
@@ -54,8 +58,18 @@ pub enum BeginOutcome {
     NotDragging,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    /// 正在拖动窗口：等左键松开时吸附。
+    Drag,
+    /// 快捷键已松开、等待用户直接拖窗口：低透明显示区域并点击穿透，
+    /// 检测到窗口真的移动后才转 Drag。
+    Armed,
+}
+
 #[derive(Clone, Debug)]
 struct Active {
+    mode: Mode,
     layout: Layout,
     lang: Lang,
     hotkey: String,
@@ -64,6 +78,10 @@ struct Active {
     pointer: (f64, f64),
     hovered: Option<usize>,
     warning: Option<String>,
+    /// Armed 模式剩余轮询次数；按住鼠标或单击没拖动时重置计时。
+    armed_ticks: u32,
+    /// Armed 模式里左键按下瞬间指针下的窗口；对比它的 frame 是否真的移动。
+    drag_candidate: Option<TargetWindow>,
 }
 
 enum Session {
@@ -184,7 +202,8 @@ impl Engine {
     }
 
     /// 把当前会话快照推给每个 overlay 并显示它们（在显示前先 update，避免第一帧是空的）。
-    fn present(self: &Arc<Self>) {
+    /// 显示后再次强制设置 ignoresMouseEvents=true，确保低透明预览态下鼠标永远穿透到下面的窗口。
+    fn present(&self) {
         let handles: Vec<(usize, OverlayHandle<OverlayUiState>)> = match self.overlays.lock() {
             Ok(list) => list.iter().map(|s| (s.info.index, s.handle.clone())).collect(),
             Err(_) => return,
@@ -193,20 +212,26 @@ impl Engine {
             let snapshot = self.snapshot(index);
             handle.update(move |ui, _tx| { ui.view = snapshot; });
             handle.show();
+            if let Some(number) = handle.window_number() {
+                native::force_click_through(number);
+            }
         }
     }
 
     /// 由一份已锁定的会话快照生成某块屏幕的叠加层视图（纯数据转换，不碰锁和原生状态）。
     fn view_snapshot(info: &DisplayInfo, a: &Active, index: usize) -> OverlayView {
         let chrome = a.display == index;
+        let armed = matches!(a.mode, Mode::Armed);
+        let hint_key = if armed { Key::OverlayHintArmed } else { Key::OverlayHintDrag };
         OverlayView {
             visible: true,
             layout_name: display_name(&a.layout, a.lang),
             lang: a.lang,
             zones: a.layout.zones.clone(),
             hovered: chrome.then_some(a.hovered).flatten(),
+            armed,
             work: info.work,
-            hint: if chrome { tr(a.lang, Key::OverlayHintDrag).to_string() } else { String::new() },
+            hint: if chrome { tr(a.lang, hint_key).to_string() } else { String::new() },
             warning: if chrome { a.warning.clone() } else { None },
             hotkey: a.hotkey.clone(),
         }
@@ -220,14 +245,9 @@ impl Engine {
         Self::view_snapshot(&info, a, index)
     }
 
-    /// 快捷键按下：只有正在拖动窗口（左键按住）时才显示吸附叠加层并开始会话。
-    /// 没有拖动窗口时快捷键不生效：不显示界面、不弹权限提示；未授权时仍显示叠加层与警告。
-    pub fn begin(self: &Arc<Self>, config: &Config) -> BeginOutcome {
-        if self.is_editing() { return BeginOutcome::AlreadyActive; }
-        if !config.enabled { return BeginOutcome::Disabled; }
-        if !native::left_mouse_down() { return BeginOutcome::NotDragging; }
-        let infos = self.infos();
-        if infos.is_empty() { return BeginOutcome::Unavailable; }
+    /// 组装一次 Active 会话所需的环境信息：默认配置、屏幕、语言、权限警告。
+    fn build_active(config: &Config, infos: &[DisplayInfo], mode: Mode) -> Option<Active> {
+        if infos.is_empty() { return None; }
         let lang = config.lang();
         let pointer = native::pointer_top_left();
         let trusted = native::is_trusted();
@@ -235,22 +255,51 @@ impl Engine {
             let _ = native::prompt_trust();
             Some(tr(lang, Key::OverlayWarningPermission).to_string())
         };
-        let display = display_at(&infos, pointer);
+        let display = display_at(infos, pointer);
         let layout = config.active_layout().clone();
         let hovered = hover_at(&layout, &infos[display], pointer);
+        Some(Active {
+            mode, layout, lang, hotkey: config.hotkey.clone(), display, pointer, hovered, warning,
+            armed_ticks: ARMED_TIMEOUT_TICKS, drag_candidate: None,
+        })
+    }
+
+    /// 快捷键按下：只有正在拖动窗口（左键按住）时才立即显示吸附叠加层并开始 Drag 会话。
+    /// 没有拖动窗口时不显示任何东西，等快捷键松开时再进入 Armed 待拖拽态显示预览。
+    pub fn begin(self: &Arc<Self>, config: &Config) -> BeginOutcome {
+        if self.is_editing() { return BeginOutcome::AlreadyActive; }
+        if !config.enabled { return BeginOutcome::Disabled; }
+        if !native::left_mouse_down() { return BeginOutcome::NotDragging; }
+        let infos = self.infos();
+        if infos.is_empty() { return BeginOutcome::Unavailable; }
+        let Some(active) = Self::build_active(config, &infos, Mode::Drag) else {
+            return BeginOutcome::Unavailable;
+        };
         {
             let Ok(mut inner) = self.inner.lock() else { return BeginOutcome::Unavailable };
             if matches!(inner.session, Session::Active(_)) { return BeginOutcome::AlreadyActive; }
-            inner.session = Session::Active(Active {
-                layout, lang, hotkey: config.hotkey.clone(), display, pointer, hovered, warning,
-            });
+            inner.session = Session::Active(active);
         }
         self.present();
         BeginOutcome::Shown
     }
 
-    /// 快捷键松开：吸附以鼠标松开为准，快捷键松开本身不做事。
-    pub fn release_hotkey(&self) {}
+    /// 快捷键松开：Drag 会话忽略（以鼠标松开为准）；空闲时进入 Armed 待拖拽态，
+    /// 低透明、点击穿透地显示区域，等用户松开快捷键后直接拖窗口。
+    pub fn release_hotkey(&self) {
+        if self.is_editing() { return; }
+        let config = self.config.snapshot();
+        if !config.enabled { return; }
+        let infos = self.infos();
+        if infos.is_empty() { return; }
+        {
+            let Ok(mut inner) = self.inner.lock() else { return };
+            if matches!(inner.session, Session::Active(_)) { return; }
+            let Some(active) = Self::build_active(&config, &infos, Mode::Armed) else { return };
+            inner.session = Session::Active(active);
+        }
+        self.present();
+    }
 
     /// 取消当前会话（关闭开关、切换策略时调用）：吸附和桌面编辑器都取消。
     pub fn cancel(&self) {
@@ -276,14 +325,54 @@ impl Engine {
                     a.display = display;
                     a.pointer = pointer;
                     a.hovered = infos.get(display).and_then(|info| hover_at(&a.layout, info, pointer));
-                    if !down {
-                        request = Some(SnapRequest { layout: a.layout.clone(), lang: a.lang, display, hovered: a.hovered, pointer });
-                        inner.session = Session::Idle;
-                        hide = true;
-                        OverlayView::default()
-                    } else {
-                        keep = true;
-                        infos.get(display).map(|info| Self::view_snapshot(info, a, ui.display)).unwrap_or_default()
+                    // Armed：左键按下时记住指针下的窗口；只有 frame 真的移动了才转 Drag，
+                    // 普通点击、选文本、拖滚动条不会误触发吸附。
+                    if a.mode == Mode::Armed && down {
+                        let dragged = match &a.drag_candidate {
+                            None => {
+                                a.drag_candidate = native::target_at(pointer, a.lang);
+                                false
+                            }
+                            Some(start) => native::target_at(pointer, a.lang).is_some_and(|now| {
+                                rules::window_dragged(start.pid, start.bounds, now.pid, now.bounds)
+                            }),
+                        };
+                        if dragged {
+                            a.mode = Mode::Drag;
+                            a.drag_candidate = None;
+                        }
+                    }
+                    match a.mode {
+                        Mode::Drag => {
+                            if !down {
+                                request = Some(SnapRequest { layout: a.layout.clone(), lang: a.lang, display, hovered: a.hovered, pointer });
+                                inner.session = Session::Idle;
+                                hide = true;
+                                OverlayView::default()
+                            } else {
+                                keep = true;
+                                infos.get(display).map(|info| Self::view_snapshot(info, a, ui.display)).unwrap_or_default()
+                            }
+                        }
+                        Mode::Armed => {
+                            if !down {
+                                if a.drag_candidate.take().is_some() {
+                                    // 单击没有拖动：保持待拖拽态并重新计时。
+                                    a.armed_ticks = ARMED_TIMEOUT_TICKS;
+                                }
+                                if ui.display == display {
+                                    a.armed_ticks = a.armed_ticks.saturating_sub(1);
+                                }
+                            }
+                            if a.armed_ticks == 0 {
+                                inner.session = Session::Idle;
+                                hide = true;
+                                OverlayView::default()
+                            } else {
+                                keep = true;
+                                infos.get(display).map(|info| Self::view_snapshot(info, a, ui.display)).unwrap_or_default()
+                            }
+                        }
                     }
                 }
             }
@@ -414,6 +503,23 @@ mod tests {
         let clamped = SnapOk { app: "Safari".into(), actual: [0.0, 25.0, 1024.0, 975.0] };
         let msg = snap_message("左大右小", 1, target, &clamped, Lang::ZhHans);
         assert!(msg.contains("1024×975"), "{msg}");
+    }
+
+    #[test]
+    fn armed_snapshot_is_dimmed_with_its_own_hint() {
+        let layout = preset_layouts()[0].clone();
+        let i = info(0, [0.0, 0.0, 1440.0, 900.0], [0.0, 25.0, 1440.0, 845.0], true);
+        let a = Active {
+            mode: Mode::Armed, layout, lang: Lang::ZhHans, hotkey: "ctrl+alt".into(),
+            display: 0, pointer: (100.0, 100.0), hovered: Some(0), warning: None,
+            armed_ticks: ARMED_TIMEOUT_TICKS, drag_candidate: None,
+        };
+        let view = Engine::view_snapshot(&i, &a, 0);
+        assert!(view.armed);
+        assert_eq!(view.hint, tr(Lang::ZhHans, Key::OverlayHintArmed));
+        let other = Engine::view_snapshot(&info(1, [1440.0, 0.0, 1920.0, 1080.0], [0.0, 25.0, 1920.0, 1055.0], false), &a, 1);
+        assert!(other.armed);
+        assert!(other.hint.is_empty());
     }
 
     #[test]

@@ -24,6 +24,7 @@ fn demo_state(scene: &str) -> OverlayUiState {
         "halves" => (0, Some(0), "把窗口拖到高亮区域，松开鼠标即可吸附", None),
         "select" => (1, Some(0), "把鼠标移到另一个区域，松开即可吸附", None),
         "warning" => (0, None, "把窗口拖到高亮区域，松开鼠标即可吸附", Some("尚未授权「辅助功能」：请在 SnapDesk 主窗口中点「去授权」")),
+        "armed" => (3, Some(1), "直接拖动窗口到区域，松开鼠标即可吸附", None),
         _ => (3, Some(0), "把窗口拖到高亮区域，松开鼠标即可吸附", None),
     };
     let layout: &Layout = &presets[layout_idx];
@@ -37,6 +38,7 @@ fn demo_state(scene: &str) -> OverlayUiState {
             zones: layout.zones.clone(),
             work: [0.0, MENU, W, H - MENU - DOCK],
             hovered,
+            armed: scene == "armed",
             hint: hint.into(),
             warning: warning.map(str::to_owned),
             hotkey: "ctrl+alt".into(),
@@ -50,10 +52,11 @@ fn s_quad(s: &mut OverlayUiState) { *s = demo_state("quad"); }
 fn s_work(s: &mut OverlayUiState) { *s = demo_state("work"); }
 fn s_select(s: &mut OverlayUiState) { *s = demo_state("select"); }
 fn s_warning(s: &mut OverlayUiState) { *s = demo_state("warning"); }
+fn s_armed(s: &mut OverlayUiState) { *s = demo_state("armed"); }
 
 const SCENES: &[(&str, fn(&mut OverlayUiState))] = &[
     ("halves", s_halves), ("quad", s_quad), ("work", s_work),
-    ("select", s_select), ("warning", s_warning),
+    ("select", s_select), ("warning", s_warning), ("armed", s_armed),
 ];
 
 fn fake_menubar() -> El {

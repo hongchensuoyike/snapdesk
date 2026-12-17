@@ -60,6 +60,7 @@ pub static TABLE: &[(Key, &str)] = &[
     (Key::OverlayPermission, "Wymagane uprawnienie"),
     (Key::OverlayHintDrag, "Przeciągnij okno do podświetlonej strefy i puść, aby przyciągnąć"),
     (Key::OverlayHintSelect, "Przesuń wskaźnik do innej strefy i puść, aby przyciągnąć"),
+    (Key::OverlayHintArmed, "Przeciągnij okno do strefy i puść, aby przyciągnąć"),
     (Key::OverlayWarningPermission, "Nie przyznano Dostępności: kliknij „Zezwól” w oknie SnapDesk"),
     (Key::EditHint, "Ruch: podgląd · Klik: podziel · Shift: poziomo · Przeciągnij: zaznacz i scal"),
     (Key::EditDirectionH, "Kierunek podziału: poziomy (Shift)"),

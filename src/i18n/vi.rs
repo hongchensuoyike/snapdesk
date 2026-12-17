@@ -60,6 +60,7 @@ pub static TABLE: &[(Key, &str)] = &[
     (Key::OverlayPermission, "Cần quyền"),
     (Key::OverlayHintDrag, "Kéo cửa sổ vào vùng được tô sáng rồi thả để xếp"),
     (Key::OverlayHintSelect, "Di chuyển con trỏ sang vùng khác rồi thả để xếp"),
+    (Key::OverlayHintArmed, "Kéo cửa sổ vào vùng rồi thả để xếp"),
     (Key::OverlayWarningPermission, "Chưa cấp quyền Trợ năng: nhấp “Cấp quyền” trong cửa sổ SnapDesk"),
     (Key::EditHint, "Di chuyển: xem trước · Nhấp: chia · Shift: ngang · Kéo: chọn và gộp"),
     (Key::EditDirectionH, "Hướng chia: ngang (Shift)"),

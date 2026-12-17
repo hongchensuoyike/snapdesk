@@ -60,6 +60,7 @@ pub static TABLE: &[(Key, &str)] = &[
     (Key::OverlayPermission, "अनुमति चाहिए"),
     (Key::OverlayHintDrag, "विंडो को हाइलाइट किए गए ज़ोन पर खींचें और स्नैप करने के लिए छोड़ें"),
     (Key::OverlayHintSelect, "पॉइंटर को दूसरे ज़ोन पर ले जाएँ और स्नैप करने के लिए छोड़ें"),
+    (Key::OverlayHintArmed, "विंडो को किसी ज़ोन पर खींचकर छोड़ें और स्नैप करें"),
     (Key::OverlayWarningPermission, "सहायक पहुँच की अनुमति नहीं दी गई: SnapDesk विंडो में “अनुमति दें” पर क्लिक करें"),
     (Key::EditHint, "हिलाएँ: प्रीव्यू · क्लिक: स्प्लिट · Shift: क्षैतिज · खींचें: चुनें और मर्ज करें"),
     (Key::EditDirectionH, "स्प्लिट दिशा: क्षैतिज (Shift)"),

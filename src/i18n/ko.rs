@@ -60,6 +60,7 @@ pub static TABLE: &[(Key, &str)] = &[
     (Key::OverlayPermission, "권한 필요"),
     (Key::OverlayHintDrag, "창을 강조된 영역으로 드래그한 뒤 놓으면 배치됩니다"),
     (Key::OverlayHintSelect, "포인터를 다른 영역으로 이동한 뒤 놓으면 배치됩니다"),
+    (Key::OverlayHintArmed, "창을 영역으로 드래그한 뒤 놓으면 배치됩니다"),
     (Key::OverlayWarningPermission, "‘손쉬운 사용’이 허용되지 않음: SnapDesk 창에서 “권한 허용”을 클릭하세요"),
     (Key::EditHint, "이동: 분할 미리보기 · 클릭: 분할 · Shift: 가로 · 드래그: 선택 후 병합"),
     (Key::EditDirectionH, "분할 방향: 가로선 (Shift)"),

@@ -564,6 +564,32 @@ pub fn frontmost_app_name(lang: Lang) -> String {
 /// 让从系统栏「打开 SnapDesk 窗口」时窗口落在用户眼前，而不是留在上次所在 Space。
 /// 窗口未创建、已隐藏（Rune 认为不可见）或不在主线程时返回 false，交给 Rune 的 open() 显示；
 /// 主窗口的 collectionBehavior 已设为 MoveToActiveSpace | FullScreenAuxiliary，显示时会落到当前 Space。
+/// 兜底强制指定窗口号（吸附叠加层）的 NSWindow.ignoresMouseEvents = YES。
+/// Rune 的 OverlayInput::None 本应已经设置；show 后再设一次，保证待拖拽预览态绝不会挡住鼠标点击。
+pub fn force_click_through(window_number: u32) -> bool {
+    if MainThreadMarker::new().is_none() { return false; }
+    // SAFETY: 主线程调用；NSApplication.windows 返回存活窗口数组，按 windowNumber 找到对应 NSWindow 后
+    // 设置 ignoresMouseEvents。窗口指针只在本次调用内使用。
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        if app.is_null() { return false; }
+        let windows: *mut AnyObject = msg_send![app, windows];
+        if windows.is_null() { return false; }
+        let count: usize = msg_send![windows, count];
+        for i in 0..count {
+            let win: *mut AnyObject = msg_send![windows, objectAtIndex: i];
+            if win.is_null() { continue; }
+            let number: isize = msg_send![win, windowNumber];
+            if number == window_number as isize {
+                let _: () = msg_send![win, setIgnoresMouseEvents: true];
+                let ignored: Bool = msg_send![win, ignoresMouseEvents];
+                return ignored.as_bool();
+            }
+        }
+    }
+    false
+}
+
 pub fn present_on_active_space(window: &rune::WindowHandle) -> bool {
     if MainThreadMarker::new().is_none() { return false; }
     let Ok(presented) = window.with_raw_handle(|handle| {

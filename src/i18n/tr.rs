@@ -60,6 +60,7 @@ pub static TABLE: &[(Key, &str)] = &[
     (Key::OverlayPermission, "İzin gerekli"),
     (Key::OverlayHintDrag, "Pencereyi vurgulanan bölgeye sürükleyip yapıştırmak için bırakın"),
     (Key::OverlayHintSelect, "İşaretçiyi başka bir bölgeye taşıyıp yapıştırmak için bırakın"),
+    (Key::OverlayHintArmed, "Bir pencereyi bölgeye sürükleyip yapıştırmak için bırakın"),
     (Key::OverlayWarningPermission, "Erişilebilirlik izni verilmedi: SnapDesk penceresinde “İzin ver”e tıklayın"),
     (Key::EditHint, "Hareket: önizleme · Tıkla: böl · Shift: yatay · Sürükle: seç ve birleştir"),
     (Key::EditDirectionH, "Bölme yönü: yatay (Shift)"),

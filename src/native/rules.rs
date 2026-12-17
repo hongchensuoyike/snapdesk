@@ -7,10 +7,17 @@ use crate::model::ModifierCombo;
 pub(crate) const AX_ERR_API_DISABLED: i32 = -25211;
 /// 吸附后 AX 读回 frame 与目标 frame 的允许误差（点）；超过就再做一轮 位置→尺寸 重试。
 pub const APPLY_TOLERANCE: f64 = 2.0;
+/// Armed 待拖拽态判定“窗口真的在移动”的最小 frame 位移（点），过滤普通点击和轻微抖动。
+pub const DRAG_MOVE_THRESHOLD: f64 = 3.0;
 
 /// 两个 frame [x, y, w, h] 四个分量的最大绝对差（点）。
 pub fn frame_offset(a: [f64; 4], b: [f64; 4]) -> f64 {
     (a[0] - b[0]).abs().max((a[1] - b[1]).abs()).max((a[2] - b[2]).abs()).max((a[3] - b[3]).abs())
+}
+
+/// 同一次按住鼠标期间，指针下的窗口是否发生了足够大的位移（视为在拖动窗口）。
+pub fn window_dragged(start_pid: i32, start: [f64; 4], now_pid: i32, now: [f64; 4]) -> bool {
+    start_pid == now_pid && frame_offset(start, now) >= DRAG_MOVE_THRESHOLD
 }
 
 /// AX 窗口列表匹配 CG 窗口边界时的相似度：四分量绝对差之和，越小越像。
@@ -104,6 +111,14 @@ mod tests {
         assert_eq!(frame_offset([0.0, 0.0, 100.0, 100.0], [1.0, -2.0, 101.0, 98.0]), 2.0);
         assert!(!needs_retry([11.0, 21.0, 798.0, 602.0], target), "误差在 2pt 内视为已到位");
         assert!(needs_retry([10.0, 20.0, 1024.0, 600.0], target), "被屏幕边界夹住需要重试");
+    }
+
+    #[test]
+    fn window_dragged_needs_same_pid_and_enough_movement() {
+        let start = [100.0, 100.0, 800.0, 600.0];
+        assert!(window_dragged(20, start, 20, [110.0, 100.0, 800.0, 600.0]));
+        assert!(!window_dragged(20, start, 20, [102.0, 101.0, 800.0, 600.0]), "微小抖动不算拖动");
+        assert!(!window_dragged(20, start, 21, [110.0, 100.0, 800.0, 600.0]), "不同进程的窗口不算");
     }
 
     #[test]

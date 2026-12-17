@@ -60,6 +60,7 @@ pub static TABLE: &[(Key, &str)] = &[
     (Key::OverlayPermission, "需要權限"),
     (Key::OverlayHintDrag, "將視窗拖到醒目標示的區域，放開即可吸附"),
     (Key::OverlayHintSelect, "將游標移到另一個區域，放開即可吸附"),
+    (Key::OverlayHintArmed, "直接拖曳視窗到區域，放開即可吸附"),
     (Key::OverlayWarningPermission, "尚未授權「輔助使用」：請在 SnapDesk 主視窗中點「授權」"),
     (Key::EditHint, "移動滑鼠預覽分割線 · 單擊分割 · Shift 切換橫線 · 拖曳框選，放開自動合併"),
     (Key::EditDirectionH, "分割方向：橫線（Shift）"),

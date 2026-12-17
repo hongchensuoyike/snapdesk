@@ -60,6 +60,7 @@ pub static TABLE: &[(Key, &str)] = &[
     (Key::OverlayPermission, "権限が必要"),
     (Key::OverlayHintDrag, "ウィンドウをハイライトされたゾーンへドラッグし、離すとスナップします"),
     (Key::OverlayHintSelect, "ポインタを別のゾーンへ移動して離すとスナップします"),
+    (Key::OverlayHintArmed, "ウィンドウをゾーンへドラッグして離すとスナップします"),
     (Key::OverlayWarningPermission, "「アクセシビリティ」が未許可です：SnapDesk ウィンドウで「許可する」をクリックしてください"),
     (Key::EditHint, "移動で分割プレビュー · クリックで分割 · Shift で横分割 · ドラッグで選択・結合"),
     (Key::EditDirectionH, "分割方向：横（Shift）"),

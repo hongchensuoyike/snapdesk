@@ -24,3 +24,4 @@ pub fn frontmost_app_name(lang: Lang) -> String { tr(lang, Key::Window).into() }
 pub fn window_bounds_of_owner(_owner: &str) -> Vec<[f64; 4]> { Vec::new() }
 pub fn install_modifier_hold(_combo: crate::model::ModifierCombo, _callback: std::sync::Arc<dyn Fn(bool) + Send + Sync + 'static>) {}
 pub fn present_on_active_space(_window: &rune::WindowHandle) -> bool { false }
+pub fn force_click_through(_window_number: u32) -> bool { false }

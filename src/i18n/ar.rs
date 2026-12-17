@@ -60,6 +60,7 @@ pub static TABLE: &[(Key, &str)] = &[
     (Key::OverlayPermission, "الإذن مطلوب"),
     (Key::OverlayHintDrag, "اسحب النافذة إلى المنطقة المميزة وأفلتها للتثبيت"),
     (Key::OverlayHintSelect, "حرّك المؤشر إلى منطقة أخرى وأفلت للتثبيت"),
+    (Key::OverlayHintArmed, "اسحب نافذة إلى منطقة وأفلت للتثبيت"),
     (Key::OverlayWarningPermission, "لم يُمنح إذن «إمكانية الوصول»: انقر «منح الإذن» في نافذة SnapDesk"),
     (Key::EditHint, "حرّك للمعاينة · انقر للتقسيم · Shift أفقي · اسحب للتحديد والدمج"),
     (Key::EditDirectionH, "اتجاه التقسيم: خط أفقي (Shift)"),

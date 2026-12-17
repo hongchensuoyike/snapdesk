@@ -60,6 +60,7 @@ pub static TABLE: &[(Key, &str)] = &[
     (Key::OverlayPermission, "Perlu izin"),
     (Key::OverlayHintDrag, "Seret jendela ke zona yang disorot lalu lepaskan untuk snap"),
     (Key::OverlayHintSelect, "Pindahkan kursor ke zona lain lalu lepaskan untuk snap"),
+    (Key::OverlayHintArmed, "Seret jendela ke zona lalu lepaskan untuk snap"),
     (Key::OverlayWarningPermission, "Aksesibilitas belum diizinkan: klik “Izinkan” di jendela SnapDesk"),
     (Key::EditHint, "Gerak: pratinjau · Klik: pisah · Shift: horizontal · Seret: pilih & gabung"),
     (Key::EditDirectionH, "Arah split: horizontal (Shift)"),

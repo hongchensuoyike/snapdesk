@@ -60,6 +60,7 @@ pub static TABLE: &[(Key, &str)] = &[
     (Key::OverlayPermission, "Berechtigung nötig"),
     (Key::OverlayHintDrag, "Fenster in die markierte Zone ziehen und zum Andocken loslassen"),
     (Key::OverlayHintSelect, "Mauszeiger in eine andere Zone bewegen und zum Andocken loslassen"),
+    (Key::OverlayHintArmed, "Fenster in eine Zone ziehen und zum Andocken loslassen"),
     (Key::OverlayWarningPermission, "Bedienungshilfen nicht erteilt: Im SnapDesk-Fenster auf „Erlauben“ klicken"),
     (Key::EditHint, "Bewegen: Vorschau · Klick: teilen · Shift: waagerecht · Ziehen: wählen & verbinden"),
     (Key::EditDirectionH, "Teilungsrichtung: horizontal (Shift)"),

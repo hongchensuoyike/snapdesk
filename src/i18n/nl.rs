@@ -60,6 +60,7 @@ pub static TABLE: &[(Key, &str)] = &[
     (Key::OverlayPermission, "Machtiging vereist"),
     (Key::OverlayHintDrag, "Sleep het venster naar de gemarkeerde zone en laat los om het vast te klikken"),
     (Key::OverlayHintSelect, "Verplaats de aanwijzer naar een andere zone en laat los om vast te klikken"),
+    (Key::OverlayHintArmed, "Sleep een venster naar een zone en laat los om vast te klikken"),
     (Key::OverlayWarningPermission, "Toegankelijkheid niet verleend: klik op “Toegang geven” in het SnapDesk-venster"),
     (Key::EditHint, "Bewegen: voorbeeld · Klik: splitsen · Shift: horizontaal · Slepen: selecteren & samenvoegen"),
     (Key::EditDirectionH, "Splitsingsrichting: horizontaal (Shift)"),

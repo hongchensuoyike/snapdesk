@@ -60,6 +60,7 @@ pub static TABLE: &[(Key, &str)] = &[
     (Key::OverlayPermission, "Autorizzazione necessaria"),
     (Key::OverlayHintDrag, "Trascina la finestra nella zona evidenziata e rilascia per agganciare"),
     (Key::OverlayHintSelect, "Sposta il puntatore in un'altra zona e rilascia per agganciare"),
+    (Key::OverlayHintArmed, "Trascina una finestra in una zona e rilascia per agganciare"),
     (Key::OverlayWarningPermission, "Accessibilità non autorizzata: fai clic su “Autorizza” nella finestra SnapDesk"),
     (Key::EditHint, "Muovi: anteprima · Clic: dividi · Shift: orizzontale · Trascina: seleziona e unisci"),
     (Key::EditDirectionH, "Direzione divisione: orizzontale (Shift)"),
