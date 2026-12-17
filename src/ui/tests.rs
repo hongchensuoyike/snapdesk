@@ -24,6 +24,8 @@ fn sidebar_clicks_switch_layouts_and_manage_layouts() {
     let (dl, _) = rt.presented("delete-layout-0").expect("减号删除按钮已显示");
     assert!((dl[0] + dl[2] * 0.5 - (np[0] + np[2] * 0.5)).abs() < 1.0, "减号应与加号同列对齐: minus={dl:?} plus={np:?}");
     assert!(dl[1] >= np[1] + np[3], "减号应位于加号下方的列表行里: minus={dl:?} plus={np:?}");
+    let (row0, _) = rt.presented("layout-item-0").expect("策略行已显示");
+    assert!(row0[0] + row0[2] - (dl[0] + dl[2]) >= 4.0, "减号按钮应与策略行右边缘留出内边距: row={row0:?} minus={dl:?}");
     let (ed, _) = rt.presented("desktop-edit").expect("全屏编辑按钮已显示");
     assert!(dl[0] + dl[1] < ed[0], "删除入口已从主区顶部移回左侧列表");
 
@@ -103,6 +105,47 @@ fn new_layout_starts_from_single_zone_and_desktop_edit_reports_headless_unavaila
     let zones = &rt.state.config.active_layout().zones;
     assert_eq!(zones.len(), 1, "blank builder starts from one full-work-area zone");
     assert_eq!(zones[0], crate::model::Zone::new(0.0, 0.0, 1.0, 1.0));
+}
+
+#[test]
+fn main_window_actions_only_touch_their_own_fields_in_shared_store() {
+    let mut rt = app();
+    // 模拟系统栏在主窗口 poll 同步前改了配置：主窗口持有的视图副本仍是旧值。
+    rt.state.store.update(|c| {
+        c.active = "preset-quad".into();
+        c.enabled = false;
+    }).unwrap();
+    // 主窗口改语言：只改 language，不能把 active/enabled 覆盖回旧值。
+    rt.state.set_language("en");
+    let cfg = rt.state.store.snapshot();
+    assert_eq!(cfg.language, "en");
+    assert_eq!(cfg.active, "preset-quad");
+    assert!(!cfg.enabled);
+    assert_eq!(rt.state.config, cfg, "提交后主窗口视图与共享配置一致");
+    assert_eq!(rt.state.name_edit.text, "Quad Grid");
+}
+
+#[test]
+fn rename_targets_the_edited_layout_even_if_active_changed_elsewhere() {
+    let mut rt = app();
+    let old_id = rt.state.config.active.clone();
+    rt.state.store.update(|c| c.active = "preset-quad".into()).unwrap();
+    rt.state.name_edit.replace_text("我的对半");
+    rt.state.rename_layout();
+    let cfg = rt.state.store.snapshot();
+    assert_eq!(cfg.active, "preset-quad", "改名不能把系统栏切换的当前策略改回去");
+    assert_eq!(cfg.layouts.iter().find(|l| l.id == old_id).unwrap().name, "我的对半");
+    assert_eq!(rt.state.name_edit.text, "四宫格", "名称输入框切到共享配置的新当前策略");
+}
+
+#[test]
+fn hotkey_snap_reads_latest_shared_config_not_stale_window_copy() {
+    let mut rt = app();
+    rt.state.store.update(|c| c.enabled = false).unwrap();
+    assert!(rt.state.config.enabled, "主窗口视图尚未 poll，本地副本仍是旧值");
+    rt.state.begin_snap();
+    let notice = rt.state.notice.clone().unwrap_or_default();
+    assert!(notice.contains("分屏已暂停"), "应按共享配置的最新值提示已暂停，notice={notice}");
 }
 
 #[test]

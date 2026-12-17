@@ -41,7 +41,7 @@ pub fn sidebar(s: &State, p: &Palette) -> El {
         .child(el().grow(1.0))
         .child(language_button);
 
-    let section = row().w_full().center_y().gap(8.0)
+    let section = row().w_full().center_y().gap(8.0).pr(6.0)
         .child(el().pl(2.0).child(text(tr(s.lang, Key::Layouts)).font(font(11.5, 560.0)).color(p.text_faint)))
         .child(el().grow(1.0))
         .child(new_btn);
@@ -65,7 +65,7 @@ fn layout_item(idx: usize, layout: &Layout, selected: bool, can_delete: bool, la
     let name = display_name(layout, lang);
     let count = layout.zones.len().to_string();
     let mut item = row().key(format!("layout-item-{idx}")).role("button").label(tf(lang, Key::LayoutItemLabel, &[&name, &count]))
-        .focusable(true).w_full().h(ITEM_H).pl(9.0).pr(0.0).gap(10.0).center_y().radius(9.0)
+        .focusable(true).w_full().h(ITEM_H).pl(9.0).pr(6.0).gap(10.0).center_y().radius(9.0)
         .fill(fill).hover_fill(hover).cursor(Cursor::Pointer)
         .on_press(move |s: &mut State| s.select_layout(idx))
         .child(thumb(layout, selected, p))
