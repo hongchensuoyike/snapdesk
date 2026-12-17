@@ -1,7 +1,7 @@
 //! 主区顶部：可编辑的策略名称、当前使用徽标、说明文字、快捷键键帽、全屏编辑按钮与启用开关。
 
 use rune::tok::motion;
-use rune::{Color, Cursor, El, col, el, row, text, text_input};
+use rune::{Align, Color, Cursor, El, col, el, row, text, text_input};
 
 use crate::model::hotkey_label;
 use crate::state::State;
@@ -12,7 +12,7 @@ pub fn header(s: &State, p: &Palette) -> El {
     let hk = hotkey_label(&s.config.hotkey);
     let name_field = text_input(&s.name_edit, font(23.0, 730.0))
         .key("layout-name").label("策略名称").w(330.0).h(42.0).px(10.0).radius(10.0)
-        .fill(p.field).border(1.0, p.border).focus_border(p.accent).color(p.text)
+        .fill(p.field).border(1.0, p.border).focus_border(p.accent).color(p.text).align_y(Align::Center)
         .placeholder("策略名称", p.text_faint)
         .on_edit(|s: &mut State| &mut s.name_edit)
         .on_input_change(|s: &mut State, _| s.rename_layout());
