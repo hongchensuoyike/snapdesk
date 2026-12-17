@@ -1,6 +1,6 @@
 # SnapDesk
 
-macOS 上的 Windows 风格自定义分屏工具，用 Rust + Rune 编写。
+参照 Windows 系统分屏做的 macOS 自定义分屏工具，用 Rust + Rune 编写，操作方式与 Windows 分屏基本一致。
 
 ## 功能
 
