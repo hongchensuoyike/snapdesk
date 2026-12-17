@@ -1,4 +1,4 @@
-//! 主区顶部：可编辑的策略名称、当前使用徽标、说明文字、快捷键键帽、全屏编辑按钮与启用开关。
+//! 主区顶部：可编辑的策略名称、说明文字、快捷键键帽、全屏编辑按钮与启用开关。
 
 use rune::tok::motion;
 use rune::{Align, Color, Cursor, El, col, el, row, text, text_input};
@@ -6,7 +6,7 @@ use rune::{Align, Color, Cursor, El, col, el, row, text, text_input};
 use crate::model::hotkey_label;
 use crate::state::State;
 use crate::ui::theme::{Palette, alpha, font, rgb, white};
-use crate::ui::widgets::{dot, keycap, snap_glyph};
+use crate::ui::widgets::{keycap, snap_glyph};
 
 pub fn header(s: &State, p: &Palette) -> El {
     let hk = hotkey_label(&s.config.hotkey);
@@ -16,11 +16,6 @@ pub fn header(s: &State, p: &Palette) -> El {
         .placeholder("策略名称", p.text_faint)
         .on_edit(|s: &mut State| &mut s.name_edit)
         .on_input_change(|s: &mut State, _| s.rename_layout());
-    let badge = row().h(24.0).px(9.0).radius(12.0).center_y().gap(5.0)
-        .fill(p.accent_soft).border(1.0, alpha(p.accent, 0.34))
-        .child(dot(p.accent, 6.0))
-        .child(text("当前使用").font(font(11.5, 660.0)).color(rgb(174, 213, 255)));
-
     let desktop_edit = row().key("desktop-edit").role("button").label("在桌面上全屏编辑策略").focusable(true)
         .h(36.0).px(12.0).radius(10.0).center_y().gap(7.0)
         .fill(alpha(p.accent, 0.14)).border(1.0, alpha(p.accent, 0.55)).hover_fill(alpha(p.accent, 0.24)).cursor(Cursor::Pointer)
@@ -31,7 +26,7 @@ pub fn header(s: &State, p: &Palette) -> El {
     let enable = enable_control(s.config.enabled, p);
     let top_right = row().gap(10.0).center_y().child(keycap(&hk, p)).child(enable);
     let title_row = row().w_full().gap(10.0).center_y()
-        .child(name_field).child(badge).child(el().grow(1.0)).child(top_right);
+        .child(name_field).child(el().grow(1.0)).child(top_right);
 
     let sub_text = if s.config.enabled {
         format!("拖动任意窗口时按住 {hk} 显示这套策略，拖入高亮区域后松开即可吸附。")
