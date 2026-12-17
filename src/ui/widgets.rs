@@ -41,7 +41,3 @@ pub fn keycap(label: &str, p: &Palette) -> El {
     row().key("hotkey-keycap").h(24.0).px(8.0).radius(7.0).center().fill(srgb(25, 27, 33)).border(1.0, white(0.04))
         .child(text(label).font(font(12.0, 620.0)).color(p.text_dim))
 }
-
-pub fn percent_text(z: &crate::model::Zone) -> String {
-    format!("宽 {:.0}% · 高 {:.0}%", z.w * 100.0, z.h * 100.0)
-}

@@ -5,6 +5,7 @@
 //!
 //! 先单独启动 `cargo run --bin overlay-preview` 再运行本工具；测试不会碰其它 App 的窗口。
 
+use snapdesk::i18n::Lang;
 use snapdesk::native;
 
 fn main() {
@@ -25,7 +26,7 @@ fn main() {
     let point = (b[0] + b[2] * 0.5, b[1] + 18.0);
     let target = [40.0, 80.0, 720.0, 520.0];
     println!("snap point {point:?} -> target {target:?}");
-    match native::snap_under_pointer(point, target) {
+    match native::snap_under_pointer(point, target, Lang::ZhHans) {
         Ok(ok) => println!("ok: app={} actual={:?}", ok.app, ok.actual),
         Err(err) => println!("error: {err}"),
     }

@@ -7,6 +7,7 @@ use rune::{AppSpec, Cx, El, col, el, row, text};
 use snapdesk::edit_overlay::{EditorUiState, EditorView, editor_overlay_view};
 use snapdesk::edit::SplitGuide;
 use snapdesk::engine::Engine;
+use snapdesk::i18n::Lang;
 use snapdesk::model::{Axis, Layout, Zone, preset_layouts};
 use snapdesk::ui::theme::{alpha, font, rgb, white};
 
@@ -48,6 +49,7 @@ fn demo_state(scene: &str) -> EditorUiState {
         view: EditorView {
             visible: true,
             name: layout.name.clone(),
+            lang: Lang::ZhHans,
             can_confirm: !zones.is_empty(),
             zones,
             work: WORK,

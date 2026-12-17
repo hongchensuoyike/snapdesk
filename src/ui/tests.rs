@@ -53,6 +53,30 @@ fn sidebar_clicks_switch_layouts_and_manage_layouts() {
 }
 
 #[test]
+fn language_switch_updates_ui_state_and_engine_config() {
+    let mut rt = app();
+    assert_eq!(rt.state.lang, crate::i18n::Lang::ZhHans);
+    assert!(rt.find("language-picker").is_some(), "language picker is shown in sidebar");
+
+    rt.state.set_language("en");
+    step(&mut rt);
+    assert_eq!(rt.state.lang, crate::i18n::Lang::En);
+    assert_eq!(rt.state.name_edit.text, "Left & Right");
+    assert_eq!(rt.state.engine.config().language, "en");
+
+    // 自定义策略名 / 新策略默认名按当前语言生成；切回中文后内置预设名恢复中文。
+    rt.click("new-layout");
+    step(&mut rt);
+    assert_eq!(rt.state.config.active_layout().name, "Custom Layout 7");
+    rt.state.set_language("zh-Hans");
+    step(&mut rt);
+    assert_eq!(rt.state.lang, crate::i18n::Lang::ZhHans);
+    rt.click("layout-item-0");
+    step(&mut rt);
+    assert_eq!(rt.state.name_edit.text, "左右对半");
+}
+
+#[test]
 fn enable_switch_is_not_duplicated_in_main_window() {
     let rt = app();
     assert!(rt.find("enable-switch").is_none(), "主窗口不再重复放启用开关，统一由顶部系统栏菜单控制");

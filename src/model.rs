@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::{Key, Lang, tf, tr};
+
 /// 一个区域允许的最小宽/高（占工作区比例）。
 pub const MIN_ZONE: f32 = 0.05;
 /// 拖动或缩放区域时的磁吸阈值（占工作区比例），约 8 pt / 700 pt。
@@ -16,6 +18,7 @@ pub fn default_hotkey() -> String { DEFAULT_HOTKEY.to_string() }
 fn default_version() -> u32 { 1 }
 fn default_enabled() -> bool { true }
 fn default_launch_at_login() -> bool { true }
+fn default_language() -> String { "zh-Hans".into() }
 
 /// 屏幕上的一个吸附区域，坐标为工作区（不含菜单栏和 Dock）内的归一化比例：左上角原点。
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -228,6 +231,9 @@ pub struct Config {
     /// 是否开机自启（由系统栏菜单切换，启动时同步到 macOS 登录项）。
     #[serde(default = "default_launch_at_login")]
     pub launch_at_login: bool,
+    /// 界面语言 id；"auto" 表示跟随 macOS 首选语言，默认简体中文。
+    #[serde(default = "default_language")]
+    pub language: String,
 }
 
 impl Default for Config {
@@ -236,12 +242,15 @@ impl Default for Config {
         let active = layouts[0].id.clone();
         Self {
             version: 1, layouts, active, hotkey: default_hotkey(), enabled: true,
-            launch_at_login: true,
+            launch_at_login: true, language: default_language(),
         }
     }
 }
 
 impl Config {
+    /// 当前配置解析出的界面语言。
+    pub fn lang(&self) -> Lang { Lang::from_config(&self.language) }
+
     pub fn active_index(&self) -> usize {
         self.layouts.iter().position(|l| l.id == self.active).unwrap_or(0)
     }
@@ -252,14 +261,14 @@ impl Config {
         &mut self.layouts[i]
     }
 
-    fn push_custom(&mut self, zones: Vec<Zone>) -> usize {
+    fn push_custom(&mut self, zones: Vec<Zone>, lang: Lang) -> usize {
         let mut n = self.layouts.len() + 1;
         loop {
             let id = format!("custom-{n}");
             if self.layouts.iter().all(|l| l.id != id) { break; }
             n += 1;
         }
-        let base_name = format!("自定义策略 {n}");
+        let base_name = tf(lang, Key::CustomLayout, &[&n.to_string()]);
         let mut name = base_name.clone();
         let mut k = 2;
         while self.layouts.iter().any(|l| l.name == name) {
@@ -273,8 +282,9 @@ impl Config {
     }
 
     /// 新建一套空白策略（先放一个铺满工作区的兜底区域，编辑草稿从空白画布开始），并切为当前。
-    pub fn new_blank_layout(&mut self) -> usize {
-        self.push_custom(vec![zone(0.0, 0.0, 1.0, 1.0)])
+    /// 默认名称按当前界面语言生成。
+    pub fn new_blank_layout(&mut self, lang: Lang) -> usize {
+        self.push_custom(vec![zone(0.0, 0.0, 1.0, 1.0)], lang)
     }
 
     /// 删除当前策略；只剩一套时拒绝。返回是否删除，成功后当前策略切到相邻一套。
@@ -292,11 +302,19 @@ impl Config {
         let enabled = self.enabled;
         let hotkey = self.hotkey.clone();
         let launch_at_login = self.launch_at_login;
-        *self = Config { enabled, hotkey, launch_at_login, ..Config::default() };
+        let language = self.language.clone();
+        *self = Config { enabled, hotkey, launch_at_login, language, ..Config::default() };
     }
 
     /// 修正手改 JSON 或旧数据里越界的字段，保证界面与吸附拿到的数据始终合法。
     pub fn normalize(&mut self) {
+        if self.language.trim().is_empty() { self.language = default_language(); }
+        let lang = self.lang();
+        self.normalize_with_lang(lang);
+    }
+
+    /// 按指定界面语言规范化（空策略名按该语言补默认名）。
+    pub fn normalize_with_lang(&mut self, lang: Lang) {
         if self.version == 0 { self.version = 1; }
         if self.layouts.is_empty() { self.layouts = preset_layouts(); }
         let mut seen = std::collections::HashSet::new();
@@ -307,7 +325,7 @@ impl Config {
                 layout.id = format!("layout-{n}");
                 seen.insert(layout.id.clone());
             }
-            if layout.name.trim().is_empty() { layout.name = "未命名策略".into(); }
+            if layout.name.trim().is_empty() { layout.name = tr(lang, Key::UntitledLayout).into(); }
             if layout.zones.is_empty() { layout.zones.push(zone(0.0, 0.0, 1.0, 1.0)); }
             for z in &mut layout.zones { *z = z.sanitize(); }
         }
@@ -318,6 +336,20 @@ impl Config {
             self.hotkey = default_hotkey();
         }
     }
+}
+
+/// 内置预设的显示名：若用户没有改名，就按当前界面语言显示；改过名则保留用户的名字。
+pub fn display_name(layout: &Layout, lang: Lang) -> String {
+    let (key, zh) = match layout.id.as_str() {
+        "preset-halves" => (Key::PresetHalves, "左右对半"),
+        "preset-focus" => (Key::PresetFocus, "左大右小"),
+        "preset-thirds" => (Key::PresetThirds, "三列并排"),
+        "preset-quad" => (Key::PresetQuad, "四宫格"),
+        "preset-work" => (Key::PresetWork, "主工作区"),
+        "preset-stack" => (Key::PresetStack, "上下对半"),
+        _ => return layout.name.clone(),
+    };
+    if layout.name == zh { tr(lang, key).into() } else { layout.name.clone() }
 }
 
 /// 旧版默认快捷键 ctrl+alt+s（含 control/option 别名与任意顺序）迁移到新的纯修饰键默认值。
@@ -482,7 +514,7 @@ mod tests {
     fn new_blank_remove_and_normalize_keep_config_valid() {
         let mut c = Config::default();
         let first_name = c.active_layout().name.clone();
-        let idx = c.new_blank_layout();
+        let idx = c.new_blank_layout(Lang::ZhHans);
         assert_eq!(idx, c.layouts.len() - 1);
         assert_ne!(c.active_layout().name, first_name);
         assert!(c.remove_active());

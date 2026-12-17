@@ -10,7 +10,8 @@ use rune::login_item::{self, LoginItemOptions, LoginItemStatus};
 use rune::{AppHandle, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, WindowHandle};
 
 use crate::engine::{Engine, LoginState};
-use crate::model::Config;
+use crate::i18n::{Key, tr};
+use crate::model::{Config, display_name};
 use crate::state::State;
 use crate::store;
 
@@ -27,27 +28,28 @@ pub fn layout_action_id(id: &str) -> String { format!("{LAYOUT_PREFIX}{id}") }
 
 /// 根据配置和开机自启状态生成系统栏菜单。
 pub fn menu_items(config: &Config, login: LoginState) -> Vec<TrayItem> {
+    let lang = config.lang();
     let mut items = Vec::new();
     for layout in &config.layouts {
         items.push(TrayItem::check(
             layout_action_id(&layout.id),
-            layout.name.clone(),
+            display_name(layout, lang),
             layout.id == config.active,
         ));
     }
     items.push(TrayItem::Separator);
-    items.push(TrayItem::check("enabled", "启用分屏", config.enabled));
-    items.push(TrayItem::action("edit", "编辑当前策略…"));
+    items.push(TrayItem::check("enabled", tr(lang, Key::EnableSnap), config.enabled));
+    items.push(TrayItem::action("edit", tr(lang, Key::EditCurrentLayout)));
     items.push(TrayItem::Separator);
-    items.push(TrayItem::action("open", "打开 SnapDesk 窗口"));
+    items.push(TrayItem::action("open", tr(lang, Key::OpenWindow)));
     let login_item = match login {
-        LoginState::NeedsApproval => TrayItem::check("login", "开机自启（需在系统设置中批准）", true),
-        LoginState::Unavailable => TrayItem::check("login", "开机自启（安装 .app 后可用）", false).enabled(false),
-        _ => TrayItem::check("login", "开机自启", login.is_on()),
+        LoginState::NeedsApproval => TrayItem::check("login", tr(lang, Key::LoginNeedsApproval), true),
+        LoginState::Unavailable => TrayItem::check("login", tr(lang, Key::LoginUnavailable), false).enabled(false),
+        _ => TrayItem::check("login", tr(lang, Key::Login), login.is_on()),
     };
     items.push(login_item);
     items.push(TrayItem::Separator);
-    items.push(TrayItem::action("quit", "退出 SnapDesk"));
+    items.push(TrayItem::action("quit", tr(lang, Key::Quit)));
     items
 }
 
@@ -99,8 +101,9 @@ pub type MainWindowSlot = Arc<Mutex<Option<WindowHandle>>>;
 
 /// 在真实运行（非无窗口）时安装系统栏图标。必须在主线程调用。
 pub fn install(app: AppHandle<State>, engine: &Arc<Engine>, main_window: MainWindowSlot) {
+    let tooltip = tr(engine.config().lang(), Key::TrayTooltip);
     let spec = TraySpec::new(TRAY_ID, "SnapDesk", tray_icon())
-        .tooltip("SnapDesk — 点击选择分屏策略")
+        .tooltip(tooltip)
         .menu_on_primary_click(true)
         .menu(menu_items(&engine.config(), engine.login_state()));
     let weak: Weak<Engine> = Arc::downgrade(engine);
@@ -267,6 +270,22 @@ mod tests {
         }
         let icon = tray_icon();
         let _ = icon;
+    }
+
+    #[test]
+    fn menu_follows_config_language_and_preset_display_names() {
+        let mut cfg = Config::default();
+        cfg.language = "en".into();
+        cfg.active = "preset-quad".into();
+        let items = menu_items(&cfg, LoginState::Enabled);
+        let labels: Vec<String> = items.iter().filter_map(|item| match item {
+            TrayItem::Check { label, .. } | TrayItem::Action { label, .. } => Some(label.clone()),
+            _ => None,
+        }).collect();
+        assert!(labels.iter().any(|l| l == "Quad Grid"), "{labels:?}");
+        assert!(labels.iter().any(|l| l == "Enable snapping"), "{labels:?}");
+        assert!(labels.iter().any(|l| l == "Quit SnapDesk"), "{labels:?}");
+        assert!(!labels.iter().any(|l| l.contains("退出")), "{labels:?}");
     }
 
     #[test]

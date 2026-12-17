@@ -21,6 +21,7 @@ use objc2::{MainThreadMarker, class, msg_send};
 use objc2_app_kit::{NSEvent, NSEventMask};
 use rune::raw_window_handle::RawWindowHandle;
 
+use crate::i18n::{Key, Lang, tf, tr};
 use crate::model::ModifierCombo;
 
 type CFTypeRef = *const c_void;
@@ -95,6 +96,7 @@ unsafe extern "C" {
     fn CFDictionaryCreate(alloc: CFAllocatorRef, keys: *const *const c_void, values: *const *const c_void, count: CFIndex,
         key_callbacks: *const CFDictionaryKeyCallBacks, value_callbacks: *const CFDictionaryKeyCallBacks) -> CFDictionaryRef;
     fn CFDictionaryGetValue(dict: CFDictionaryRef, key: *const c_void) -> *const c_void;
+    fn CFLocaleCopyPreferredLanguages() -> CFArrayRef;
     fn CFNumberGetValue(number: CFTypeRef, kind: i64, out: *mut c_void) -> bool;
     static kCFBooleanTrue: CFTypeRef;
     static kCFBooleanFalse: CFTypeRef;
@@ -147,6 +149,19 @@ fn cf_to_string(value: CFTypeRef) -> Option<String> {
         let mut buf = [0i8; 256];
         if !CFStringGetCString(s, buf.as_mut_ptr() as *mut c_char, buf.len() as CFIndex, UTF8) { return None; }
         CStr::from_ptr(buf.as_ptr()).to_str().ok().map(str::to_owned)
+    }
+}
+
+/// 系统首选语言列表里的第一个语言标签（例如 zh-Hans-CN / en-US）。
+/// 读取应用语言设置不需要任何权限，也不会修改系统状态。
+pub fn system_language_tag() -> String {
+    // SAFETY: CFLocaleCopyPreferredLanguages 返回 +1 的 CFArray，由 Cf 负责释放；
+    // 下标先检查 count，元素归数组所有，cf_to_string 只读复制。
+    unsafe {
+        let Some(list) = Cf::new(CFLocaleCopyPreferredLanguages()) else { return String::new(); };
+        let array = list.0 as CFArrayRef;
+        if CFArrayGetCount(array) <= 0 { return String::new(); }
+        cf_to_string(CFArrayGetValueAtIndex(array, 0)).unwrap_or_default()
     }
 }
 
@@ -260,7 +275,7 @@ fn dict_f64(dict: CFDictionaryRef, key: CFStringRef) -> Option<f64> {
 }
 
 /// 指针下最上层、层级为 0 且不属于本进程的窗口。
-fn cg_window_at(point: (f64, f64)) -> Option<CgWindow> {
+fn cg_window_at(point: (f64, f64), lang: Lang) -> Option<CgWindow> {
     // SAFETY: 返回的数组由 Cf 持有；遍历下标都在 count 范围内；字典取值前检查空指针。
     unsafe {
         let list = CGWindowListCopyWindowInfo(WINDOW_LIST_ON_SCREEN_ONLY | WINDOW_LIST_EXCLUDE_DESKTOP, 0);
@@ -283,7 +298,7 @@ fn cg_window_at(point: (f64, f64)) -> Option<CgWindow> {
             let (x, y) = (rect.origin.x, rect.origin.y);
             if point.0 < x || point.0 >= x + w || point.1 < y || point.1 >= y + h { continue; }
             let owner = CFDictionaryGetValue(dict, kCGWindowOwnerName as *const c_void);
-            let owner = cf_to_string(owner).unwrap_or_else(|| "窗口".into());
+            let owner = cf_to_string(owner).unwrap_or_else(|| tr(lang, Key::Window).into());
             return Some(CgWindow { pid, bounds: [x, y, w, h], owner });
         }
     }
@@ -345,29 +360,29 @@ fn ax_frame(win: AXUIElementRef) -> Option<[f64; 4]> {
     Some([x, y, w, h])
 }
 
-fn ax_error_text(code: i32) -> String {
+fn ax_error_text(code: i32, lang: Lang) -> String {
     match code {
-        0 => "成功".into(),
-        AX_ERR_API_DISABLED => "未授权辅助功能".into(),
-        -25212 => "窗口已失效".into(),
-        -25204 => "目标 App 没有响应".into(),
-        -25205 => "目标窗口不支持该属性".into(),
-        -25201 => "辅助功能调用失败".into(),
-        -25202 => "参数无效".into(),
-        -25214 => "辅助功能调用超时".into(),
-        other => format!("辅助功能错误 {other}"),
+        0 => "OK".into(),
+        AX_ERR_API_DISABLED => tr(lang, Key::NativeAxDisabled).into(),
+        -25212 => tr(lang, Key::NativeWindowGone).into(),
+        -25204 => tr(lang, Key::NativeAppNotResponding).into(),
+        -25205 => tr(lang, Key::NativeUnsupportedAttr).into(),
+        -25201 => tr(lang, Key::NativeAxCallFailed).into(),
+        -25202 => tr(lang, Key::NativeInvalidArg).into(),
+        -25214 => tr(lang, Key::NativeAxTimeout).into(),
+        other => tf(lang, Key::NativeAxError, &[&other.to_string()]),
     }
 }
 
 /// 在目标 App 的 AX 窗口列表里找出与 CG 窗口边界最接近的窗口（+1 持有）。
-fn ax_find_window(pid: i32, bounds_hint: [f64; 4]) -> Result<Cf, String> {
+fn ax_find_window(pid: i32, bounds_hint: [f64; 4], lang: Lang) -> Result<Cf, String> {
     // SAFETY: AXUIElementCreateApplication 返回 +1 的 AXUIElement，由 Cf 释放；
     // AXUIElementSetMessagingTimeout 防止目标 App 卡死时无限阻塞。
     let app = unsafe {
         let app = AXUIElementCreateApplication(pid);
-        if app.is_null() { return Err("无法创建目标 App 的辅助功能对象".into()); }
+        if app.is_null() { return Err(tr(lang, Key::NativeAppElement).into()); }
         AXUIElementSetMessagingTimeout(app, 0.4);
-        Cf::new(app).ok_or_else(|| "无法创建目标 App 的辅助功能对象".to_string())?
+        Cf::new(app).ok_or_else(|| tr(lang, Key::NativeAppElement).to_string())?
     };
     let mut best: Option<(f64, *const c_void)> = None;
     let mut last_err = -25201;
@@ -398,7 +413,7 @@ fn ax_find_window(pid: i32, bounds_hint: [f64; 4]) -> Result<Cf, String> {
     }
     match ax_copy(app.0, "AXFocusedWindow") {
         Ok(win) => Ok(win),
-        Err(err) => Err(format!("无法读取目标窗口（{}）", ax_error_text(if err != 0 { err } else { last_err }))),
+        Err(err) => Err(tf(lang, Key::NativeWindowRead, &[&ax_error_text(if err != 0 { err } else { last_err }, lang)])),
     }
 }
 
@@ -428,25 +443,24 @@ fn ax_window_at_point(point: (f64, f64)) -> Option<(i32, [f64; 4], Cf)> {
     None
 }
 
-fn make_ax_value(kind: u32, bytes: *const c_void) -> Result<Cf, String> {
+fn make_ax_value(kind: u32, bytes: *const c_void) -> Option<Cf> {
     // SAFETY: kind 与 bytes 指向的 CGPoint/CGSize 匹配；AXValueCreate 返回 +1 的 AXValue。
-    let v = unsafe { AXValueCreate(kind, bytes) };
-    Cf::new(v).ok_or_else(|| "无法创建辅助功能数值".to_string())
+    Cf::new(unsafe { AXValueCreate(kind, bytes) })
 }
 
 fn ax_set_point(win: AXUIElementRef, x: f64, y: f64) -> i32 {
     let p = CGPoint { x, y };
     match make_ax_value(AX_VALUE_CGPOINT, (&p as *const CGPoint).cast()) {
-        Ok(v) => ax_set(win, "AXPosition", v.0),
-        Err(_) => -25202,
+        Some(v) => ax_set(win, "AXPosition", v.0),
+        None => -25202,
     }
 }
 
 fn ax_set_size(win: AXUIElementRef, w: f64, h: f64) -> i32 {
     let s = CGSize { width: w, height: h };
     match make_ax_value(AX_VALUE_CGSIZE, (&s as *const CGSize).cast()) {
-        Ok(v) => ax_set(win, "AXSize", v.0),
-        Err(_) => -25202,
+        Some(v) => ax_set(win, "AXSize", v.0),
+        None => -25202,
     }
 }
 
@@ -462,25 +476,27 @@ fn frame_offset(a: [f64; 4], b: [f64; 4]) -> f64 {
 
 /// 把窗口移到目标 frame：先退出全屏（若有），再按 尺寸→位置→尺寸 设置，
 /// 这样无论窗口原来比目标大还是小，都能避开 macOS 的屏幕边界约束。
-fn ax_apply_frame(win: AXUIElementRef, target: [f64; 4]) -> Result<[f64; 4], String> {
+fn ax_apply_frame(win: AXUIElementRef, target: [f64; 4], lang: Lang) -> Result<[f64; 4], String> {
     if ax_is_fullscreen(win) {
         // SAFETY: kCFBooleanFalse 是 CoreFoundation 全局常量。
         let err = ax_set(win, "AXFullScreen", unsafe { kCFBooleanFalse });
-        if err != 0 { return Err(format!("无法退出全屏（{}）", ax_error_text(err))); }
+        if err != 0 {
+            return Err(tf(lang, Key::NativeExitFullscreen, &[&ax_error_text(err, lang)]));
+        }
         std::thread::sleep(Duration::from_millis(320));
     }
     let [x, y, w, h] = target;
     let first = ax_set_size(win, w, h);
-    if first == AX_ERR_API_DISABLED { return Err(ax_error_text(first)); }
+    if first == AX_ERR_API_DISABLED { return Err(ax_error_text(first, lang)); }
     let _ = ax_set_point(win, x, y);
     let _ = ax_set_size(win, w, h);
     let mut actual = ax_frame(win).unwrap_or(target);
     if frame_offset(actual, target) > 2.0 {
         // 有些 App 第一次设置尺寸会被旧位置限制，再来一轮 位置→尺寸。
         let e = ax_set_point(win, x, y);
-        if e == AX_ERR_API_DISABLED { return Err(ax_error_text(e)); }
+        if e == AX_ERR_API_DISABLED { return Err(ax_error_text(e, lang)); }
         let e = ax_set_size(win, w, h);
-        if e == AX_ERR_API_DISABLED { return Err(ax_error_text(e)); }
+        if e == AX_ERR_API_DISABLED { return Err(ax_error_text(e, lang)); }
         if let Some(f) = ax_frame(win) { actual = f; }
     }
     Ok(actual)
@@ -560,36 +576,36 @@ pub struct TargetWindow {
 }
 
 /// 查找指针下的目标窗口：优先 CGWindowList（不会撞到自己的叠加层），拿不到再用 AX 命中测试兜底。
-pub fn target_at(point: (f64, f64)) -> Option<TargetWindow> {
-    if let Some(cg) = cg_window_at(point) {
+pub fn target_at(point: (f64, f64), lang: Lang) -> Option<TargetWindow> {
+    if let Some(cg) = cg_window_at(point, lang) {
         return Some(TargetWindow { pid: cg.pid, bounds: cg.bounds, owner: cg.owner });
     }
-    ax_window_at_point(point).map(|(pid, bounds, _win)| TargetWindow { pid, bounds, owner: "窗口".into() })
+    ax_window_at_point(point).map(|(pid, bounds, _win)| TargetWindow { pid, bounds, owner: tr(lang, Key::Window).into() })
 }
 
 /// 把之前记下的目标窗口移动到 target（全局左上原点，点）。
-pub fn snap_target(target: &TargetWindow, frame: [f64; 4]) -> SnapResult {
+pub fn snap_target(target: &TargetWindow, frame: [f64; 4], lang: Lang) -> SnapResult {
     if !ax_trusted_raw() {
-        return Err("未授权「辅助功能」，无法移动其他 App 的窗口".into());
+        return Err(tr(lang, Key::NativePermissionDenied).into());
     }
-    let win = ax_find_window(target.pid, target.bounds)?;
-    let actual = ax_apply_frame(win.0, frame)?;
+    let win = ax_find_window(target.pid, target.bounds, lang)?;
+    let actual = ax_apply_frame(win.0, frame, lang)?;
     Ok(SnapOk { app: target.owner.clone(), actual })
 }
 
 /// 找到指针下的窗口并把它的 AX frame 设成 target（全局左上原点，点）。
 /// 拖动模式用：鼠标松开时，被拖动的窗口就在指针下。
-pub fn snap_under_pointer(point: (f64, f64), target: [f64; 4]) -> SnapResult {
+pub fn snap_under_pointer(point: (f64, f64), target: [f64; 4], lang: Lang) -> SnapResult {
     if !ax_trusted_raw() {
-        return Err("未授权「辅助功能」，无法移动其他 App 的窗口".into());
+        return Err(tr(lang, Key::NativePermissionDenied).into());
     }
-    let found = target_at(point).ok_or_else(|| "指针下没有可吸附的窗口".to_string())?;
-    snap_target(&found, target)
+    let found = target_at(point, lang).ok_or_else(|| tr(lang, Key::NativeNoWindow).to_string())?;
+    snap_target(&found, target, lang)
 }
 
 /// 当前最前台 App 的名字（兜底显示用）。
-pub fn frontmost_app_name() -> String {
-    "窗口".into()
+pub fn frontmost_app_name(lang: Lang) -> String {
+    tr(lang, Key::Window).into()
 }
 
 /// 把已经显示的主窗口搬到当前激活的 Space（包括其它 App 的全屏 Space）并置前，
@@ -641,6 +657,7 @@ mod tests {
         assert!(x.is_finite() && y.is_finite());
         let _ = left_mouse_down();
         let _ = shift_down();
-        let _ = frontmost_app_name();
+        let _ = frontmost_app_name(Lang::ZhHans);
+        assert!(!system_language_tag().is_empty(), "macOS preferred language tag should be readable");
     }
 }

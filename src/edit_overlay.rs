@@ -6,10 +6,11 @@
 
 use std::sync::Arc;
 
-use rune::{Color, Cursor, Cx, Drag, El, Key, KeyEvent, Phase, Tx, el, row, text};
+use rune::{Color, Cursor, Cx, Drag, El, Key as RuneKey, KeyEvent, Phase, Tx, el, row, text};
 
 use crate::edit::SplitGuide;
 use crate::engine::Engine;
+use crate::i18n::{Key, Lang, tf, tr};
 use crate::model::{Axis, Zone};
 use crate::ui::theme::{Palette, alpha, font, rgb, white};
 
@@ -18,6 +19,8 @@ use crate::ui::theme::{Palette, alpha, font, rgb, white};
 pub struct EditorView {
     pub visible: bool,
     pub name: String,
+    /// 当前界面语言。
+    pub lang: Lang,
     pub zones: Vec<Zone>,
     /// 叠加层本地可用工作区 [x, y, w, h]（点，不含菜单栏和 Dock）。
     pub work: [f32; 4],
@@ -46,8 +49,8 @@ pub fn editor_overlay_poll(s: &mut EditorUiState, _t: f64, tx: &mut Tx) -> bool 
 pub fn editor_on_key(s: &mut EditorUiState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     let engine = s.engine.clone();
     match &ev.key {
-        Key::Escape => { engine.edit_cancel(); true }
-        Key::Enter => { engine.edit_confirm(); true }
+        RuneKey::Escape => { engine.edit_cancel(); true }
+        RuneKey::Enter => { engine.edit_confirm(); true }
         _ => false,
     }
 }
@@ -155,7 +158,7 @@ fn edit_hint_bar(v: &EditorView, p: &Palette) -> El {
         .child(el().size(8.0, 8.0).radius(4.0).fill(p.accent))
         .child(text(&v.name).font(font(13.5, 720.0)).color(white(0.96)))
         .child(el().w(1.0).h(15.0).fill(white(0.18)))
-        .child(text("移动鼠标出分割线 · 单击分割 · Shift 切横线 · 拖动框选，松开自动合并")
+        .child(text(tr(v.lang, Key::EditHint))
             .font(font(12.5, 520.0)).color(white(0.84)));
     el().key("edit-hint-bar").absolute(wx, wy + 14.0).size(ww, 44.0).center().child(pill)
 }
@@ -178,20 +181,20 @@ fn toolbar_button(key: &str, label: &str, enabled: bool, primary: bool, p: &Pale
 fn edit_toolbar(v: &EditorView, p: &Palette) -> El {
     let [wx, wy, ww, wh] = v.work;
     let mut info = row().gap(8.0).center_y()
-        .child(text(format!("{} 个区域", v.zones.len())).font(font(12.5, 680.0)).color(white(0.94)))
+        .child(text(tf(v.lang, Key::ZoneCount, &[&v.zones.len().to_string()])).font(font(12.5, 680.0)).color(white(0.94)))
         .child(el().w(1.0).h(14.0).fill(white(0.16)))
-        .child(text(if v.horizontal { "分割方向：横线（Shift）" } else { "分割方向：竖线（按住 Shift 变横线）" })
+        .child(text(tr(v.lang, if v.horizontal { Key::EditDirectionH } else { Key::EditDirectionV }))
             .font(font(11.5, 580.0)).color(rgb(150, 196, 250)));
     if v.marquee_zones.len() >= 2 {
         info = info
             .child(el().w(1.0).h(14.0).fill(white(0.16)))
-            .child(text(format!("松开自动合并 {} 个区域", v.marquee_zones.len()))
+            .child(text(tf(v.lang, Key::EditMergeCount, &[&v.marquee_zones.len().to_string()]))
                 .font(font(11.5, 660.0)).color(white(0.96)));
     }
 
-    let mut cancel = toolbar_button("edit-cancel", "取消", true, false, p);
+    let mut cancel = toolbar_button("edit-cancel", tr(v.lang, Key::Cancel), true, false, p);
     cancel = cancel.on_press(|s: &mut EditorUiState| { s.engine.edit_cancel(); });
-    let mut confirm = toolbar_button("edit-confirm", "完成并保存", v.can_confirm, true, p);
+    let mut confirm = toolbar_button("edit-confirm", tr(v.lang, Key::DoneSave), v.can_confirm, true, p);
     if v.can_confirm { confirm = confirm.on_press(|s: &mut EditorUiState| { s.engine.edit_confirm(); }); }
 
     let pill = row().key("edit-toolbar").hit().h(50.0).px(10.0).radius(25.0).center_y().gap(6.0)
@@ -232,6 +235,7 @@ mod tests {
         let view = EditorView {
             visible: true,
             name: layout.name.clone(),
+            lang: Lang::ZhHans,
             zones: layout.zones.clone(),
             work: [0.0, 25.0, 960.0, 700.0],
             horizontal: false,

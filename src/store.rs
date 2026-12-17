@@ -4,6 +4,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::i18n::{Key, tf};
 use crate::model::Config;
 
 /// 配置目录；可用 SNAPDESK_CONFIG_DIR 覆盖（测试或临时配置用）。
@@ -18,7 +19,14 @@ pub fn config_dir() -> PathBuf {
 pub fn config_path() -> PathBuf { config_dir().join("config.json") }
 
 /// 读取配置；文件缺失或损坏时退回内置预设（不覆盖损坏的文件，用户还能自己修）。
-pub fn load() -> Config { load_from(&config_path()) }
+/// 首次启动（还没有配置文件）默认跟随系统语言。
+pub fn load() -> Config {
+    let path = config_path();
+    if !path.exists() {
+        return Config { language: "auto".into(), ..Config::default() };
+    }
+    load_from(&path)
+}
 
 pub fn load_from(path: &Path) -> Config {
     match fs::read_to_string(path) {
@@ -47,11 +55,18 @@ pub fn load_from(path: &Path) -> Config {
 pub fn save(config: &Config) -> Result<(), String> { save_to(&config_path(), config) }
 
 pub fn save_to(path: &Path, config: &Config) -> Result<(), String> {
+    let lang = config.lang();
     if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(|e| format!("无法创建配置目录 {}：{e}", dir.display()))?;
+        fs::create_dir_all(dir).map_err(|e| {
+            tf(lang, Key::SaveMkdir, &[&dir.display().to_string(), &e.to_string()])
+        })?;
     }
-    let json = serde_json::to_string_pretty(config).map_err(|e| format!("序列化配置失败：{e}"))?;
-    write_atomic(path, json.as_bytes()).map_err(|e| format!("保存配置失败 {}：{e}", path.display()))
+    let json = serde_json::to_string_pretty(config).map_err(|e| {
+        tf(lang, Key::SaveSerialize, &[&e.to_string()])
+    })?;
+    write_atomic(path, json.as_bytes()).map_err(|e| {
+        tf(lang, Key::SaveFailed, &[&path.display().to_string(), &e.to_string()])
+    })
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use rune::{Color, Cx, El, Tx, col, el, row, text};
 
 use crate::engine::Engine;
+use crate::i18n::{Key, Lang, tf, tr};
 use crate::model::{Zone, hotkey_label};
 use crate::ui::theme::{Palette, alpha, font, rgb, white};
 
@@ -14,6 +15,8 @@ use crate::ui::theme::{Palette, alpha, font, rgb, white};
 pub struct OverlayView {
     pub visible: bool,
     pub layout_name: String,
+    /// 当前界面语言（决定卡片标题、操作提示和权限提示的文字）。
+    pub lang: Lang,
     pub zones: Vec<Zone>,
     /// 叠加层本地可用工作区 [x, y, w, h]（点，不含菜单栏和 Dock）。
     pub work: [f32; 4],
@@ -103,12 +106,12 @@ fn zone_card(v: &OverlayView, index: usize, zone: Zone, p: &Palette) -> El {
         .child(text(percent_label(zone)).font(font(11.0, 600.0)).color(dim));
     body = body.child(top).child(el().grow(1.0));
     let title_size = if compact { if h < 190.0 { 18.0 } else { 22.0 } } else if h > 330.0 { 30.0 } else { 24.0 };
-    body = body.child(text(format!("区域 {}", index + 1)).font(font(title_size, 720.0)).color(text_color));
+    body = body.child(text(tf(v.lang, Key::ZoneN, &[&(index + 1).to_string()])).font(font(title_size, 720.0)).color(text_color));
     if h > 150.0 {
         body = body.child(text(format!("{:.0} × {:.0} pt", tw, th)).font(font(if compact { 12.0 } else { 13.5 }, 500.0)).color(dim));
     }
     if !compact {
-        let action = if hovered { "松开即可吸附到这里" } else { "把窗口拖到这里" };
+        let action = tr(v.lang, if hovered { Key::OverlayReleaseHere } else { Key::OverlayDragHere });
         let action_color = if hovered { white(0.96) } else { white(0.55) };
         body = body.child(text(action).font(font(13.0, 600.0)).color(action_color));
     }
@@ -133,10 +136,10 @@ fn hint_bar(v: &OverlayView, p: &Palette) -> El {
     el().key("hint-bar").absolute(wx, wy + 16.0).size(ww, 48.0).center().child(pill)
 }
 
-fn warning_bar(warning: &str) -> El {
+fn warning_bar(warning: &str, lang: Lang) -> El {
     row().h(36.0).px(16.0).radius(18.0).center().gap(8.0)
         .fill(Color { r: 0.98, g: 0.70, b: 0.25, a: 0.96 })
-        .child(text("需要权限").font(font(12.5, 800.0)).color(rgb(30, 20, 4)))
+        .child(text(tr(lang, Key::OverlayPermission)).font(font(12.5, 800.0)).color(rgb(30, 20, 4)))
         .child(text(warning).font(font(12.5, 600.0)).color(rgb(30, 20, 4)))
 }
 
@@ -144,7 +147,7 @@ fn warning_bar(warning: &str) -> El {
 fn warning_at(v: &OverlayView) -> El {
     let Some(warning) = &v.warning else { return el().key("warning-none"); };
     let [wx, wy, ww, _] = v.work;
-    el().key("warning-row").absolute(wx, wy + 68.0).size(ww, 40.0).center().child(warning_bar(warning))
+    el().key("warning-row").absolute(wx, wy + 68.0).size(ww, 40.0).center().child(warning_bar(warning, v.lang))
 }
 
 #[cfg(test)]

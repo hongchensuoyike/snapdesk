@@ -8,7 +8,7 @@ use rune::{OverlayHandle, Tx};
 use crate::edit::EditState;
 use crate::edit_overlay::{EditorUiState, EditorView};
 use crate::engine::{BeginOutcome, DisplayInfo, Engine, POLL_INTERVAL, display_at};
-use crate::model::{Config, Layout};
+use crate::model::{Config, Layout, display_name};
 use crate::native;
 use crate::store;
 
@@ -45,9 +45,11 @@ impl Engine {
         let Ok(edit) = self.edit.lock() else { return EditorView::default() };
         let Some(st) = edit.as_ref() else { return EditorView::default() };
         if st.display != display { return EditorView::default(); }
+        let lang = self.lang();
         EditorView {
             visible: true,
-            name: st.layout.name.clone(),
+            name: display_name(&st.layout, lang),
+            lang,
             zones: st.layout.zones.clone(),
             work: st.work,
             horizontal: st.horizontal,

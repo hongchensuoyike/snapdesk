@@ -5,6 +5,7 @@
 use rune::{AppSpec, Cx, El, col, el, row, text};
 
 use snapdesk::engine::Engine;
+use snapdesk::i18n::Lang;
 use snapdesk::model::{Layout, preset_layouts};
 use snapdesk::overlay_view::{OverlayUiState, OverlayView, overlay_view};
 use snapdesk::ui::theme::{alpha, font, rgb, white};
@@ -32,6 +33,7 @@ fn demo_state(scene: &str) -> OverlayUiState {
         view: OverlayView {
             visible: true,
             layout_name: layout.name.clone(),
+            lang: Lang::ZhHans,
             zones: layout.zones.clone(),
             work: [0.0, MENU, W, H - MENU - DOCK],
             hovered,

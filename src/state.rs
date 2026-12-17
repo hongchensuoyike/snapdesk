@@ -7,13 +7,16 @@ use std::time::Duration;
 use rune::{GlobalShortcutEvent, ShortcutPhase, TextEdit, Tx};
 
 use crate::engine::{BeginOutcome, Engine, ResultInfo};
-use crate::model::{Config, Zone};
+use crate::i18n::{ALL_LANGS, Key, Lang, tf, tr};
+use crate::model::{Config, Zone, display_name};
 use crate::native;
 use crate::store;
 
 pub struct State {
     pub engine: Arc<Engine>,
     pub config: Config,
+    /// 当前界面语言（由 config.language 解析，切换语言后立即生效）。
+    pub lang: Lang,
     pub name_edit: TextEdit,
     pub permission_trusted: bool,
     /// 非空表示一条需要展示的本地提示（保存失败、叠加层不可用等）。
@@ -31,15 +34,16 @@ impl State {
     pub fn new(engine: Arc<Engine>, headless: bool) -> Self {
         // 无窗口快照用内置默认配置，保证画面稳定可复现；真实运行读取用户配置。
         let config = if headless { Config::default() } else { store::load() };
+        let lang = config.lang();
         let mut name_edit = TextEdit::default();
-        name_edit.replace_text(config.active_layout().name.clone());
+        name_edit.replace_text(display_name(config.active_layout(), lang));
         let trusted = if headless { true } else { native::is_trusted() };
         let status = engine.result();
         let edit_seq = engine.edit_outcome().seq;
         engine.set_config(&config);
         let config_seq = engine.config_seq();
         Self {
-            engine, config, name_edit, permission_trusted: trusted,
+            engine, config, lang, name_edit, permission_trusted: trusted,
             notice: None, headless, status, edit_seq, config_seq, scene: "default",
         }
     }
@@ -50,7 +54,8 @@ impl State {
             "focus" => {
                 self.config.active = "preset-work".into();
                 self.permission_trusted = true;
-                self.name_edit.replace_text(self.config.active_layout().name.clone());
+                let name = display_name(self.config.active_layout(), self.lang);
+                self.name_edit.replace_text(name);
             }
             "custom" => {
                 // 在一套自定义配置里展示：左列上下、右列上下与一个空出的位置
@@ -69,19 +74,34 @@ impl State {
             }
             "denied" => {
                 self.permission_trusted = false;
-                self.status = ResultInfo { seq: 999, ok: false, message: "吸附失败：未授权「辅助功能」，无法移动其他 App 的窗口".into() };
+                let err = tr(self.lang, Key::NativePermissionDenied);
+                let message = tf(self.lang, Key::SnapFailed, &[err]);
+                self.status = ResultInfo { seq: 999, ok: false, message };
             }
             "disabled" => {
                 self.config.enabled = false;
             }
             "snapped" => {
-                self.status = ResultInfo { seq: 999, ok: true, message: "已吸附「Safari」到「左右对半」· 区域 2".into() };
+                let layout = display_name(&self.config.layouts[0], self.lang);
+                let message = tf(self.lang, Key::Snapped, &["Safari", &layout, "2"]);
+                self.status = ResultInfo { seq: 999, ok: true, message };
             }
             "failed" => {
-                self.status = ResultInfo { seq: 999, ok: false, message: "吸附失败：指针下没有可吸附的窗口".into() };
+                let message = tr(self.lang, Key::SnapFailedNoWindow).into();
+                self.status = ResultInfo { seq: 999, ok: false, message };
             }
             _ => {}
         }
+    }
+
+    /// 切换界面语言：立即刷新当前窗口、系统栏菜单和叠加层，并保存配置。
+    pub fn set_language(&mut self, id: &str) {
+        if self.config.language == id { return; }
+        self.config.language = id.to_string();
+        self.lang = self.config.lang();
+        let name = display_name(self.config.active_layout(), self.lang);
+        self.name_edit.replace_text(name);
+        self.persist();
     }
 
     pub fn persist(&mut self) {
@@ -132,9 +152,9 @@ impl State {
     pub fn begin_snap(&mut self) {
         match self.engine.begin(&self.config) {
             BeginOutcome::Shown => { self.notice = None; }
-            BeginOutcome::Disabled => { self.notice = Some("分屏已暂停：在顶部菜单栏勾选「启用分屏」后再试".into()); }
+            BeginOutcome::Disabled => { self.notice = Some(tr(self.lang, Key::NoticeDisabled).into()); }
             BeginOutcome::AlreadyActive => {}
-            BeginOutcome::Unavailable => { self.notice = Some("叠加层不可用：当前运行环境没有可用的屏幕".into()); }
+            BeginOutcome::Unavailable => { self.notice = Some(tr(self.lang, Key::NoticeNoOverlay).into()); }
         }
         if !self.headless { self.permission_trusted = native::is_trusted(); }
     }
@@ -146,13 +166,14 @@ impl State {
         if self.config.active == layout.id { return; }
         self.engine.cancel();
         self.config.active = layout.id.clone();
-        self.name_edit.replace_text(layout.name.clone());
+        let name = display_name(layout, self.lang);
+        self.name_edit.replace_text(name);
         self.persist();
     }
 
     pub fn rename_layout(&mut self) {
         let name = self.name_edit.text.trim().to_string();
-        let name = if name.is_empty() { "未命名策略".to_string() } else { name };
+        let name = if name.is_empty() { tr(self.lang, Key::UntitledLayout).to_string() } else { name };
         if self.config.active_layout().name == name { return; }
         self.config.active_layout_mut().name = name;
         self.persist();
@@ -161,8 +182,9 @@ impl State {
     /// 「新建策略」：新增一套从整块工作区开始的策略，并直接进入桌面全屏蒙版编辑。
     pub fn new_layout_on_desktop(&mut self) {
         self.engine.cancel();
-        self.config.new_blank_layout();
-        self.name_edit.replace_text(self.config.active_layout().name.clone());
+        self.config.new_blank_layout(self.lang);
+        let name = display_name(self.config.active_layout(), self.lang);
+        self.name_edit.replace_text(name);
         self.persist();
         self.edit_on_desktop();
     }
@@ -172,7 +194,7 @@ impl State {
         match self.engine.begin_edit(&self.config) {
             BeginOutcome::Shown => { self.notice = None; }
             BeginOutcome::Unavailable => {
-                self.notice = Some("桌面叠加层不可用：当前运行环境没有可用的屏幕".into());
+                self.notice = Some(tr(self.lang, Key::NoticeNoDesktopOverlay).into());
             }
             BeginOutcome::Disabled | BeginOutcome::AlreadyActive => {}
         }
@@ -182,7 +204,8 @@ impl State {
         if self.config.layouts.len() <= 1 { return; }
         self.engine.cancel();
         if self.config.remove_active() {
-            self.name_edit.replace_text(self.config.active_layout().name.clone());
+            let name = display_name(self.config.active_layout(), self.lang);
+            self.name_edit.replace_text(name);
             self.persist();
         }
     }
@@ -190,7 +213,8 @@ impl State {
     pub fn reset_defaults(&mut self) {
         self.engine.cancel();
         self.config.reset_presets();
-        self.name_edit.replace_text(self.config.active_layout().name.clone());
+        let name = display_name(self.config.active_layout(), self.lang);
+        self.name_edit.replace_text(name);
         self.persist();
     }
 
@@ -211,7 +235,8 @@ pub fn main_poll(s: &mut State, _t: f64, tx: &mut Tx) -> bool {
                 s.config.layouts.push(layout);
                 s.config.active = id;
             }
-            s.name_edit.replace_text(s.config.active_layout().name.clone());
+            let name = display_name(s.config.active_layout(), s.lang);
+            s.name_edit.replace_text(name);
             s.engine.set_config(&s.config);
             s.config_seq = s.engine.config_seq();
             s.notice = None;
@@ -224,7 +249,9 @@ pub fn main_poll(s: &mut State, _t: f64, tx: &mut Tx) -> bool {
     if seq != s.config_seq {
         s.config_seq = seq;
         s.config = s.engine.config();
-        s.name_edit.replace_text(s.config.active_layout().name.clone());
+        s.lang = s.config.lang();
+        let name = display_name(s.config.active_layout(), s.lang);
+        s.name_edit.replace_text(name);
         changed = true;
     }
     let latest = s.engine.result();
@@ -235,7 +262,11 @@ pub fn main_poll(s: &mut State, _t: f64, tx: &mut Tx) -> bool {
         changed = true;
         if trusted {
             // 刚授权成功时清掉之前的失败提示，避免误导。
-            if !s.status.ok && s.status.message.contains("辅助功能") {
+            let permission_error = ALL_LANGS.iter().any(|&lang| {
+                let msg = &s.status.message;
+                msg.contains(tr(lang, Key::PermissionName)) || msg.contains(tr(lang, Key::NativePermissionDenied))
+            });
+            if !s.status.ok && permission_error {
                 s.status = ResultInfo::default();
             }
         }
