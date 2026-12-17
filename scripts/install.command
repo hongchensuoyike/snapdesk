@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 把 release 版 SnapDesk 装进 ~/Applications/SnapDesk.app（带图标，签名）。
+# 把 SnapDesk（默认 fast profile，--release 用完整 LTO）装进 ~/Applications/SnapDesk.app（带图标，签名）。
 # 安装后的 App 有固定路径和 bundle id（com.xduncle.snapdesk），辅助功能授权可以一直沿用。
 # 用钥匙串里稳定的代码签名身份（Apple Development 等）而不是临时 ad-hoc 签名：
 # ad-hoc 的 designated requirement 是 cdhash，重编译后会变，macOS 会认为换了 App 而让辅助功能授权失效。
