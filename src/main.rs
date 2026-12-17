@@ -7,7 +7,9 @@ use rune::{
     OverlayOptions, OverlayPlacement, OverlaySpec, RunOptions, Tx, WindowSpec,
 };
 
+use snapdesk::edit_overlay::{EditorUiState, EditorView, editor_on_key, editor_overlay_poll, editor_overlay_view};
 use snapdesk::engine::{DisplayInfo, Engine};
+use snapdesk::menubar;
 use snapdesk::model::{Config, modifier_combo};
 use snapdesk::native;
 use snapdesk::overlay_view::{OverlayUiState, OverlayView, overlay_poll, overlay_view};
@@ -74,6 +76,26 @@ fn overlay_spec(info: &DisplayInfo, display: &Display) -> OverlaySpec<OverlayUiS
         .poll(overlay_poll)
 }
 
+/// 桌面全屏编辑器叠加层：只有进入编辑模式时才会显示，是独立的交互式 overlay；
+/// 吸附叠加层仍然是点击穿透、不接收按键的 OverlaySpec。
+fn editor_overlay_spec(info: &DisplayInfo, display: &Display) -> OverlaySpec<EditorUiState> {
+    let target = display.id.clone().map_or(DisplayTarget::Primary, DisplayTarget::Id);
+    let size = (info.frame[2].max(1.0) as f32, info.frame[3].max(1.0) as f32);
+    OverlaySpec::new("snapdesk-editor", size, editor_overlay_view)
+        .options(OverlayOptions {
+            display: target,
+            placement: Some(OverlayPlacement::FullScreen),
+            level: OverlayLevel::AboveStatus,
+            input: OverlayInput::All,
+            keys: KeyPolicy::OnDemand,
+            exclude_from_capture: true,
+            prewarm: true,
+            ..Default::default()
+        })
+        .poll(editor_overlay_poll)
+        .on_key(editor_on_key)
+}
+
 fn main_spec() -> AppSpec<State> {
     AppSpec {
         min_size: Some((1100.0, 760.0)),
@@ -117,8 +139,17 @@ fn main() {
                 let info = display_info(index, display);
                 let state = OverlayUiState { engine: factory_engine.clone(), display: index, view: OverlayView::default() };
                 let handle = app.overlay(overlay_spec(&info, display), state);
-                factory_engine.add_overlay(info, handle);
+                factory_engine.add_overlay(info.clone(), handle);
+                let edit_state = EditorUiState { engine: factory_engine.clone(), display: index, view: EditorView::default() };
+                let edit_handle = app.overlay(editor_overlay_spec(&info, display), edit_state);
+                factory_engine.add_editor_overlay(info, edit_handle);
             }
+        }
+        // 顶部系统栏图标 + 下拉策略菜单；开机自启在后台线程同步，避免阻塞首帧。
+        if !headless {
+            menubar::install(app.handle(), &factory_engine);
+            let login_engine = factory_engine.clone();
+            std::thread::spawn(move || menubar::sync_login_on_startup(login_engine));
         }
         vec![WindowSpec::from_app("main", app)]
     });

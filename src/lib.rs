@@ -4,6 +4,7 @@ pub mod edit;
 pub mod edit_overlay;
 pub mod engine;
 pub mod engine_edit;
+pub mod menubar;
 pub mod model;
 pub mod native;
 pub mod overlay_view;

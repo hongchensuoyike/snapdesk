@@ -15,6 +15,7 @@ pub const DEFAULT_HOTKEY: &str = "ctrl+alt";
 pub fn default_hotkey() -> String { DEFAULT_HOTKEY.to_string() }
 fn default_version() -> u32 { 1 }
 fn default_enabled() -> bool { true }
+fn default_launch_at_login() -> bool { true }
 
 /// 屏幕上的一个吸附区域，坐标为工作区（不含菜单栏和 Dock）内的归一化比例：左上角原点。
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -224,13 +225,19 @@ pub struct Config {
     pub hotkey: String,
     #[serde(default = "default_enabled")]
     pub enabled: bool,
+    /// 是否开机自启（由系统栏菜单切换，启动时同步到 macOS 登录项）。
+    #[serde(default = "default_launch_at_login")]
+    pub launch_at_login: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
         let layouts = preset_layouts();
         let active = layouts[0].id.clone();
-        Self { version: 1, layouts, active, hotkey: default_hotkey(), enabled: true }
+        Self {
+            version: 1, layouts, active, hotkey: default_hotkey(), enabled: true,
+            launch_at_login: true,
+        }
     }
 }
 
@@ -286,11 +293,12 @@ impl Config {
         true
     }
 
-    /// 恢复六套内置策略，保留启用开关和快捷键。
+    /// 恢复六套内置策略，保留启用开关、快捷键和开机自启偏好。
     pub fn reset_presets(&mut self) {
         let enabled = self.enabled;
         let hotkey = self.hotkey.clone();
-        *self = Config { enabled, hotkey, ..Config::default() };
+        let launch_at_login = self.launch_at_login;
+        *self = Config { enabled, hotkey, launch_at_login, ..Config::default() };
     }
 
     /// 修正手改 JSON 或旧数据里越界的字段，保证界面与吸附拿到的数据始终合法。

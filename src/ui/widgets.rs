@@ -32,28 +32,10 @@ pub fn secondary_button(key: &str, label: &str, p: &Palette) -> El {
         .child(text(label).font(font(12.5, 620.0)).color(p.text))
 }
 
-pub fn danger_button(key: &str, label: &str, disabled: bool, p: &Palette) -> El {
-    let mut b = row().key(key).role("button").label(label).focusable(!disabled).h(36.0).px(12.0).radius(9.0).center_y().gap(6.0);
-    if disabled {
-        b = b.fill(alpha(p.card, 0.4)).border(1.0, p.border).disabled(true)
-            .child(text(label).font(font(12.5, 620.0)).color(p.text_faint));
-    } else {
-        b = b.fill(alpha(p.red, 0.10)).border(1.0, alpha(p.red, 0.30)).hover_fill(alpha(p.red, 0.20)).cursor(Cursor::Pointer)
-            .child(text(label).font(font(12.5, 620.0)).color(p.red));
-    }
-    b
-}
-
 pub fn primary_button(key: &str, label: &str, p: &Palette) -> El {
     row().key(key).role("button").label(label).focusable(true).h(36.0).px(14.0).radius(9.0).center_y().gap(7.0)
         .fill(p.accent).hover_fill(white(0.92)).cursor(Cursor::Pointer)
         .child(text(label).font(font(12.5, 720.0)).color(p.on_accent))
-}
-
-pub fn ghost_button(key: &str, label: &str, p: &Palette) -> El {
-    row().key(key).role("button").label(label).focusable(true).h(36.0).px(10.0).radius(9.0).center_y()
-        .fill(alpha(p.text, 0.0)).hover_fill(alpha(p.text, 0.07)).cursor(Cursor::Pointer)
-        .child(text(label).font(font(12.5, 600.0)).color(p.text_dim))
 }
 
 /// 快捷键键帽，例如 ⌃⌥。

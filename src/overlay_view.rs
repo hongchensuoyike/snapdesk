@@ -21,7 +21,6 @@ pub struct OverlayView {
     /// 仅指针所在屏幕有提示文字。
     pub hint: String,
     pub warning: Option<String>,
-    pub preview: bool,
     pub hotkey: String,
 }
 
@@ -43,8 +42,7 @@ pub fn overlay_view(s: &OverlayUiState, _cx: &mut Cx<OverlayUiState>) -> El {
     let p = Palette::dark();
     let [wx, wy, ww, wh] = v.work;
 
-    let scrim_alpha = if v.preview { 0.30 } else { 0.44 };
-    let scrim = el().key("scrim").absolute(wx, wy).size(ww, wh).fill(alpha(p.overlay_scrim, scrim_alpha));
+    let scrim = el().key("scrim").absolute(wx, wy).size(ww, wh).fill(alpha(p.overlay_scrim, 0.44));
 
     let mut children: Vec<El> = Vec::with_capacity(v.zones.len() + 4);
     for (i, zone) in v.zones.iter().enumerate() {
@@ -77,8 +75,6 @@ fn zone_card(v: &OverlayView, index: usize, zone: Zone, p: &Palette) -> El {
     let radius = if hovered { 20.0 } else { 14.0 };
     let (fill, border, border_w) = if hovered {
         (Color { r: 0.09, g: 0.36, b: 0.84, a: 0.88 }, rgb(170, 218, 255), 3.0)
-    } else if v.preview {
-        (Color { r: 0.075, g: 0.105, b: 0.165, a: 0.80 }, p.overlay_card_border, 1.5)
     } else {
         (Color { r: 0.075, g: 0.105, b: 0.165, a: 0.86 }, p.overlay_card_border, 1.5)
     };
@@ -112,11 +108,7 @@ fn zone_card(v: &OverlayView, index: usize, zone: Zone, p: &Palette) -> El {
         body = body.child(text(format!("{:.0} × {:.0} pt", tw, th)).font(font(if compact { 12.0 } else { 13.5 }, 500.0)).color(dim));
     }
     if !compact {
-        let action = match (hovered, v.preview) {
-            (true, _) => "松开即可吸附到这里",
-            (false, true) => "预览中的分屏区域",
-            (false, false) => "把窗口拖到这里",
-        };
+        let action = if hovered { "松开即可吸附到这里" } else { "把窗口拖到这里" };
         let action_color = if hovered { white(0.96) } else { white(0.55) };
         body = body.child(text(action).font(font(13.0, 600.0)).color(action_color));
     }
@@ -132,7 +124,7 @@ fn hint_bar(v: &OverlayView, p: &Palette) -> El {
         .child(text(&v.layout_name).font(font(14.0, 700.0)).color(white(0.96)))
         .child(el().w(1.0).h(16.0).fill(white(0.18)))
         .child(text(&v.hint).font(font(13.0, 500.0)).color(white(0.82)));
-    if !v.preview && !v.hotkey.is_empty() {
+    if !v.hotkey.is_empty() {
         pill = pill.child(el().grow(1.0)).child(
             row().h(26.0).px(9.0).radius(7.0).center().fill(white(0.10)).border(1.0, white(0.18))
                 .child(text(hotkey_label(&v.hotkey)).font(font(12.5, 700.0)).color(white(0.96))),

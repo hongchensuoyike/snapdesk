@@ -17,6 +17,10 @@ path = "src/main.rs"
 name = "overlay-preview"
 path = "src/bin/overlay_preview.rs"
 
+[[bin]]
+name = "editor-preview"
+path = "src/bin/editor_preview.rs"
+
 [dependencies]
 rune = { path = "../rune/crates/rune" }
 serde = { version = "1", features = ["derive"] }

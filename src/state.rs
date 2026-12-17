@@ -1,49 +1,29 @@
-//! 主窗口状态与所有界面动作（选策略/编辑区域/拖拽/开关/权限/快捷键回调）。
+//! 主窗口状态与界面动作（策略管理 / 全屏编辑入口 / 开关 / 权限 / 快捷键回调）。
+//! 主窗口不再提供画布拖拽式区域编辑，所有布局编辑都在桌面全屏蒙版编辑器里完成。
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use rune::{Drag, GlobalShortcutEvent, Phase, ShortcutPhase, TextEdit, Tx};
+use rune::{GlobalShortcutEvent, ShortcutPhase, TextEdit, Tx};
 
 use crate::engine::{BeginOutcome, Engine, ResultInfo};
-use crate::model::{Axis, Config, Zone};
+use crate::model::{Config, Zone};
 use crate::native;
 use crate::store;
-
-// 编辑器画布几何（点）。屏幕在画布里四周留 12 pt 边距，顶部 14 pt 是假菜单栏，区域只排在工作区里。
-pub const CANVAS_W: f32 = 720.0;
-pub const CANVAS_H: f32 = 450.0;
-pub const SCREEN_X: f32 = 12.0;
-pub const SCREEN_Y: f32 = 12.0;
-pub const MENU_H: f32 = 14.0;
-pub const SCREEN_W: f32 = CANVAS_W - SCREEN_X * 2.0;
-pub const SCREEN_H: f32 = CANVAS_H - SCREEN_Y * 2.0;
-pub const WORK_OX: f32 = SCREEN_X;
-pub const WORK_OY: f32 = SCREEN_Y + MENU_H;
-pub const WORK_W: f32 = SCREEN_W;
-pub const WORK_H: f32 = SCREEN_H - MENU_H;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DragKind { Move, Resize }
-
-#[derive(Clone, Copy, Debug)]
-pub struct ZoneDrag {
-    pub zone: usize,
-    pub kind: DragKind,
-    pub orig: Zone,
-}
 
 pub struct State {
     pub engine: Arc<Engine>,
     pub config: Config,
-    pub selected_zone: usize,
     pub name_edit: TextEdit,
-    pub drag: Option<ZoneDrag>,
     pub permission_trusted: bool,
-    /// 非空表示一条需要展示的本地提示（保存失败、预览不可用等）。
+    /// 非空表示一条需要展示的本地提示（保存失败、叠加层不可用等）。
     pub notice: Option<String>,
     pub headless: bool,
     pub status: ResultInfo,
+    /// 最近一次同步到的桌面编辑器结果序号。
+    pub edit_seq: u64,
+    /// 最近一次同步到的 Engine 配置序号（系统栏修改策略后会变化）。
+    pub config_seq: u64,
     pub scene: &'static str,
 }
 
@@ -55,10 +35,12 @@ impl State {
         name_edit.replace_text(config.active_layout().name.clone());
         let trusted = if headless { true } else { native::is_trusted() };
         let status = engine.result();
+        let edit_seq = engine.edit_outcome().seq;
         engine.set_config(&config);
+        let config_seq = engine.config_seq();
         Self {
-            engine, config, selected_zone: 0, name_edit, drag: None, permission_trusted: trusted,
-            notice: None, headless, status, scene: "default",
+            engine, config, name_edit, permission_trusted: trusted,
+            notice: None, headless, status, edit_seq, config_seq, scene: "default",
         }
     }
 
@@ -68,7 +50,6 @@ impl State {
             "focus" => {
                 self.config.active = "preset-work".into();
                 self.permission_trusted = true;
-                self.selected_zone = 1;
                 self.name_edit.replace_text(self.config.active_layout().name.clone());
             }
             "custom" => {
@@ -84,7 +65,6 @@ impl State {
                     ];
                 }
                 self.config.active = "custom-demo".into();
-                self.selected_zone = 2;
                 self.name_edit.replace_text("写代码 + 查文档");
             }
             "denied" => {
@@ -106,6 +86,7 @@ impl State {
 
     pub fn persist(&mut self) {
         self.engine.set_config(&self.config);
+        self.config_seq = self.engine.config_seq();
         if self.headless { return; }
         match store::save(&self.config) {
             Ok(()) => self.notice = None,
@@ -165,8 +146,6 @@ impl State {
         if self.config.active == layout.id { return; }
         self.engine.cancel();
         self.config.active = layout.id.clone();
-        self.selected_zone = 0;
-        self.drag = None;
         self.name_edit.replace_text(layout.name.clone());
         self.persist();
     }
@@ -182,18 +161,34 @@ impl State {
     pub fn duplicate_layout(&mut self) {
         self.engine.cancel();
         self.config.duplicate_active();
-        self.selected_zone = 0;
-        self.drag = None;
         self.name_edit.replace_text(self.config.active_layout().name.clone());
         self.persist();
+    }
+
+    /// 「新建策略」：新增一套从整块工作区开始的策略，并直接进入桌面全屏蒙版编辑。
+    pub fn new_layout_on_desktop(&mut self) {
+        self.engine.cancel();
+        self.config.new_blank_layout();
+        self.name_edit.replace_text(self.config.active_layout().name.clone());
+        self.persist();
+        self.edit_on_desktop();
+    }
+
+    /// 「全屏编辑」：在当前桌面的半透明蒙版上用分割线直接调整当前策略。
+    pub fn edit_on_desktop(&mut self) {
+        match self.engine.begin_edit(&self.config) {
+            BeginOutcome::Shown => { self.notice = None; }
+            BeginOutcome::Unavailable => {
+                self.notice = Some("桌面叠加层不可用：当前运行环境没有可用的屏幕".into());
+            }
+            BeginOutcome::Disabled | BeginOutcome::AlreadyActive => {}
+        }
     }
 
     pub fn delete_layout(&mut self) {
         if self.config.layouts.len() <= 1 { return; }
         self.engine.cancel();
         if self.config.remove_active() {
-            self.selected_zone = 0;
-            self.drag = None;
             self.name_edit.replace_text(self.config.active_layout().name.clone());
             self.persist();
         }
@@ -202,8 +197,6 @@ impl State {
     pub fn reset_defaults(&mut self) {
         self.engine.cancel();
         self.config.reset_presets();
-        self.selected_zone = 0;
-        self.drag = None;
         self.name_edit.replace_text(self.config.active_layout().name.clone());
         self.persist();
     }
@@ -213,115 +206,39 @@ impl State {
         if !self.config.enabled { self.engine.cancel(); }
         self.persist();
     }
-
-    pub fn preview(&mut self) {
-        match self.engine.preview(&self.config) {
-            BeginOutcome::Shown => { self.notice = None; }
-            BeginOutcome::Unavailable => { self.notice = Some("叠加层不可用：当前运行环境没有可用的屏幕".into()); }
-            _ => {}
-        }
-    }
-
-    // ----- 区域编辑 -----
-
-    pub fn active_zones(&self) -> &[Zone] { &self.config.active_layout().zones }
-
-    pub fn select_zone(&mut self, idx: usize) {
-        if idx < self.active_zones().len() && self.selected_zone != idx {
-            self.selected_zone = idx;
-        }
-    }
-
-    pub fn split_selected(&mut self, axis: Axis) {
-        let idx = self.selected_zone;
-        if let Some(new_idx) = self.config.active_layout_mut().split_zone(idx, axis) {
-            self.selected_zone = new_idx;
-            self.drag = None;
-            self.persist();
-        }
-    }
-
-    pub fn add_zone(&mut self) {
-        if let Some(idx) = self.config.active_layout_mut().add_zone() {
-            self.selected_zone = idx;
-            self.drag = None;
-            self.persist();
-        }
-    }
-
-    pub fn remove_selected(&mut self) {
-        let idx = self.selected_zone;
-        let layout = self.config.active_layout_mut();
-        if layout.remove_zone(idx) {
-            self.selected_zone = idx.min(layout.zones.len().saturating_sub(1));
-            self.drag = None;
-            self.persist();
-        }
-    }
-
-    /// 区域拖动：Down 记录原位置，Move 按指针位移移动（磁吸），Up 落盘。
-    pub fn move_drag(&mut self, idx: usize, d: &mut Drag) {
-        match d.phase {
-            Phase::Down => {
-                let Some(z) = self.active_zones().get(idx).copied() else { return };
-                self.selected_zone = idx;
-                self.drag = Some(ZoneDrag { zone: idx, kind: DragKind::Move, orig: z });
-            }
-            Phase::Move => {
-                let Some(drag) = self.drag else { return };
-                if drag.zone != idx || drag.kind != DragKind::Move { return; }
-                let nx = drag.orig.x + d.dx / WORK_W;
-                let ny = drag.orig.y + d.dy / WORK_H;
-                self.config.active_layout_mut().move_zone(idx, nx, ny, true);
-            }
-            Phase::Up => self.finish_drag(idx, DragKind::Move, d),
-        }
-    }
-
-    /// 右下角手柄缩放：左上角不动，右/下边缘磁吸。
-    pub fn resize_drag(&mut self, idx: usize, d: &mut Drag) {
-        match d.phase {
-            Phase::Down => {
-                let Some(z) = self.active_zones().get(idx).copied() else { return };
-                self.selected_zone = idx;
-                self.drag = Some(ZoneDrag { zone: idx, kind: DragKind::Resize, orig: z });
-            }
-            Phase::Move => {
-                let Some(drag) = self.drag else { return };
-                if drag.zone != idx || drag.kind != DragKind::Resize { return; }
-                let nw = drag.orig.w + d.dx / WORK_W;
-                let nh = drag.orig.h + d.dy / WORK_H;
-                self.config.active_layout_mut().resize_zone(idx, nw, nh, true);
-            }
-            Phase::Up => self.finish_drag(idx, DragKind::Resize, d),
-        }
-    }
-
-    fn finish_drag(&mut self, idx: usize, kind: DragKind, d: &Drag) {
-        let Some(drag) = self.drag else { return };
-        if drag.zone != idx || drag.kind != kind { return; }
-        self.drag = None;
-        if d.cancelled() {
-            // 取消（Esc 或失焦）时恢复拖动前的矩形。
-            if let Some(z) = self.config.active_layout_mut().zones.get_mut(idx) { *z = drag.orig; }
-            return;
-        }
-        self.persist();
-    }
-
-    /// 切换布局的左右键（键盘）与 Tab 选择区域：焦点不在文本输入时生效。
-    pub fn cycle_zone(&mut self, delta: isize) {
-        let n = self.active_zones().len();
-        if n == 0 { return; }
-        let cur = self.selected_zone.min(n - 1) as isize;
-        self.selected_zone = (cur + delta).rem_euclid(n as isize) as usize;
-    }
 }
 
-/// 主窗口 poll：定期同步吸附结果与权限状态（有变化才重绘，空闲时不画帧）。
+/// 主窗口 poll：定期同步吸附结果、桌面编辑器结果与权限状态（有变化才重绘，空闲时不画帧）。
 pub fn main_poll(s: &mut State, _t: f64, tx: &mut Tx) -> bool {
     if s.headless { return false; }
     let mut changed = false;
+    let outcome = s.engine.edit_outcome();
+    if outcome.seq != s.edit_seq {
+        s.edit_seq = outcome.seq;
+        if let Some(layout) = outcome.committed {
+            let id = layout.id.clone();
+            if let Some(slot) = s.config.layouts.iter_mut().find(|l| l.id == id) {
+                *slot = layout;
+            } else {
+                s.config.layouts.push(layout);
+                s.config.active = id;
+            }
+            s.name_edit.replace_text(s.config.active_layout().name.clone());
+            s.engine.set_config(&s.config);
+            s.config_seq = s.engine.config_seq();
+            s.notice = None;
+            changed = true;
+        }
+        if let Some(err) = outcome.error { s.notice = Some(err); changed = true; }
+    }
+    // 系统栏菜单直接改了配置（切换策略、开关、开机自启）时，把 Engine 里的最新配置同步回主窗口。
+    let seq = s.engine.config_seq();
+    if seq != s.config_seq {
+        s.config_seq = seq;
+        s.config = s.engine.config();
+        s.name_edit.replace_text(s.config.active_layout().name.clone());
+        changed = true;
+    }
     let latest = s.engine.result();
     if latest.seq != s.status.seq { s.status = latest; changed = true; }
     let trusted = native::is_trusted();
@@ -335,6 +252,7 @@ pub fn main_poll(s: &mut State, _t: f64, tx: &mut Tx) -> bool {
             }
         }
     }
-    tx.wake_after(Duration::from_millis(700));
+    let interval = if s.engine.is_editing() { 120 } else { 700 };
+    tx.wake_after(Duration::from_millis(interval));
     changed
 }

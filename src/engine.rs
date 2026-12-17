@@ -1,20 +1,65 @@
 //! 分屏引擎：全局快捷键触发的叠加层会话、悬停区域追踪、松开吸附。
 //!
-//! 会话是一个显式状态机：Idle → Active(Drag | Select | Preview) → Idle。
+//! 会话是一个显式状态机：Idle → Active(Drag | Select) → Idle。
 //! 主窗口（或 overlay 的 poll）通过 Engine 的方法推进状态；真正的指针/AX 调用在 native 里，
 //! 这里只做几何与流程编排。
 
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use rune::{OverlayHandle, Tx};
+use rune::{LoginItemStatus, OverlayHandle, Tray, Tx};
 
+use crate::edit::EditState;
+use crate::engine_edit::{EditOutcome, EditorSlot};
+use crate::menubar;
 use crate::model::{Config, Layout, Zone};
 use crate::native::{self, SnapOk, TargetWindow};
 use crate::overlay_view::{OverlayUiState, OverlayView};
 
-pub const PREVIEW_DURATION: Duration = Duration::from_millis(2600);
-pub const PREVIEW_CYCLE: Duration = Duration::from_millis(650);
+/// 开机自启在系统里的当前状态（供系统栏菜单勾选/提示）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoginState {
+    Unknown,
+    Enabled,
+    Disabled,
+    NeedsApproval,
+    Unavailable,
+}
+
+impl LoginState {
+    pub fn from_status(status: LoginItemStatus) -> Self {
+        match status {
+            LoginItemStatus::Enabled => Self::Enabled,
+            LoginItemStatus::Disabled => Self::Disabled,
+            LoginItemStatus::RequiresApproval => Self::NeedsApproval,
+            LoginItemStatus::NotFound | LoginItemStatus::Unsupported => Self::Unavailable,
+        }
+    }
+
+    pub fn is_on(self) -> bool { matches!(self, Self::Enabled | Self::NeedsApproval) }
+
+    fn code(self) -> u8 {
+        match self {
+            Self::Unknown => 0,
+            Self::Enabled => 1,
+            Self::Disabled => 2,
+            Self::NeedsApproval => 3,
+            Self::Unavailable => 4,
+        }
+    }
+
+    fn from_code(code: u8) -> Self {
+        match code {
+            1 => Self::Enabled,
+            2 => Self::Disabled,
+            3 => Self::NeedsApproval,
+            4 => Self::Unavailable,
+            _ => Self::Unknown,
+        }
+    }
+}
+
 pub const POLL_INTERVAL: Duration = Duration::from_millis(16);
 
 /// 每块屏幕在引擎里的注册信息。frame 是全局左上原点的屏幕边界（点），
@@ -56,8 +101,6 @@ enum Mode {
     Drag,
     /// 没有在拖动窗口：叠加层保持到快捷键松开，按当时指针位置吸附。
     Select,
-    /// 桌面预览：定时轮播高亮，不吸附。
-    Preview { started: Instant },
 }
 
 #[derive(Clone, Debug)]
@@ -107,6 +150,16 @@ pub struct Engine {
     overlays: Mutex<Vec<OverlaySlot>>,
     /// 最近一次同步过来的配置快照：修饰键监听在快捷键回调里直接用它触发 begin。
     config: Mutex<Config>,
+    /// 配置每次 set_config 递增，主窗口 poll 用来发现系统栏等外部来源的修改。
+    config_seq: AtomicU64,
+    /// 系统栏图标与菜单（仅真实运行、安装成功后有值）。
+    tray: Mutex<Option<Arc<Tray>>>,
+    /// 开机自启的最近一次系统状态。
+    login: AtomicU8,
+    /// 桌面全屏编辑器：独立的交互式叠加层和草稿会话。
+    pub(crate) editor_overlays: Mutex<Vec<EditorSlot>>,
+    pub(crate) edit: Mutex<Option<EditState>>,
+    pub(crate) edit_outcome: Mutex<EditOutcome>,
 }
 
 impl Engine {
@@ -115,12 +168,46 @@ impl Engine {
             inner: Mutex::new(Inner { session: Session::Idle, result: ResultInfo::default() }),
             overlays: Mutex::new(Vec::new()),
             config: Mutex::new(Config::default()),
+            config_seq: AtomicU64::new(0),
+            tray: Mutex::new(None),
+            login: AtomicU8::new(LoginState::Unknown.code()),
+            editor_overlays: Mutex::new(Vec::new()),
+            edit: Mutex::new(None),
+            edit_outcome: Mutex::new(EditOutcome::default()),
         })
     }
 
-    /// 主窗口每次保存/加载配置时同步一份给 Engine，供全局快捷键回调读取。
+    /// 主窗口/系统栏每次保存配置时同步一份给 Engine，供快捷键回调读取并刷新系统栏菜单。
     pub fn set_config(&self, config: &Config) {
         if let Ok(mut current) = self.config.lock() { *current = config.clone(); }
+        self.config_seq.fetch_add(1, Ordering::SeqCst);
+        self.refresh_tray_menu();
+    }
+
+    pub fn config(&self) -> Config {
+        self.config.lock().map(|c| c.clone()).unwrap_or_default()
+    }
+
+    pub fn config_seq(&self) -> u64 { self.config_seq.load(Ordering::SeqCst) }
+
+    pub fn attach_tray(&self, tray: Arc<Tray>) {
+        if let Ok(mut slot) = self.tray.lock() { *slot = Some(tray); }
+        self.refresh_tray_menu();
+    }
+
+    pub fn refresh_tray_menu(&self) {
+        let Some(tray) = self.tray.lock().ok().and_then(|slot| slot.clone()) else { return };
+        let items = menubar::menu_items(&self.config(), self.login_state());
+        tray.set_menu(items);
+    }
+
+    pub fn login_state(&self) -> LoginState {
+        LoginState::from_code(self.login.load(Ordering::SeqCst))
+    }
+
+    pub fn set_login_state(&self, state: LoginState) {
+        self.login.store(state.code(), Ordering::SeqCst);
+        self.refresh_tray_menu();
     }
 
     /// 全局快捷键按下（纯修饰键监听或 Rune 快捷键回调的共同入口）。
@@ -142,11 +229,11 @@ impl Engine {
         self.overlays.lock().map(|l| !l.is_empty()).unwrap_or(false)
     }
 
-    fn infos(&self) -> Vec<DisplayInfo> {
+    pub(crate) fn infos(&self) -> Vec<DisplayInfo> {
         self.overlays.lock().map(|list| list.iter().map(|s| s.info.clone()).collect()).unwrap_or_default()
     }
 
-    fn info(&self, index: usize) -> Option<DisplayInfo> {
+    pub(crate) fn info(&self, index: usize) -> Option<DisplayInfo> {
         self.overlays.lock().ok()?.iter().find(|s| s.info.index == index).map(|s| s.info.clone())
     }
 
@@ -165,10 +252,21 @@ impl Engine {
         }
     }
 
-    fn hide_all(&self) {
+    pub(crate) fn hide_all(&self) {
         if let Ok(list) = self.overlays.lock() {
             for slot in list.iter() { slot.handle.hide(); }
         }
+    }
+
+    /// 只取消吸附会话并收起吸附叠加层，不影响桌面编辑器。
+    pub(crate) fn cancel_snap_only(&self) {
+        let was_active = {
+            let Ok(mut inner) = self.inner.lock() else { return };
+            let was = matches!(inner.session, Session::Active(_));
+            inner.session = Session::Idle;
+            was
+        };
+        if was_active { self.hide_all(); }
     }
 
     /// 把当前会话快照推给每个 overlay 并显示它们（在显示前先 update，避免第一帧是空的）。
@@ -186,18 +284,12 @@ impl Engine {
 
     fn snapshot(&self, index: usize) -> OverlayView {
         let Ok(inner) = self.inner.lock() else { return OverlayView::default() };
-        let now = Instant::now();
         let Session::Active(a) = &inner.session else { return OverlayView::default() };
         let Some(info) = self.info(index) else { return OverlayView::default() };
         let chrome = a.display == index;
-        let (hovered, hint, preview) = match &a.mode {
-            Mode::Preview { started } => {
-                let elapsed = now.saturating_duration_since(*started);
-                let hov = preview_hovered(a.layout.zones.len(), elapsed);
-                (chrome.then_some(hov), chrome.then(|| "叠加层预览 · 2.6 秒后自动关闭".to_string()), true)
-            }
-            Mode::Drag => (chrome.then_some(a.hovered).flatten(), chrome.then(|| "把窗口拖到高亮区域，松开鼠标即可吸附".to_string()), false),
-            Mode::Select => (chrome.then_some(a.hovered).flatten(), chrome.then(|| "把鼠标移到另一个区域，松开即可吸附".to_string()), false),
+        let (hovered, hint) = match &a.mode {
+            Mode::Drag => (chrome.then_some(a.hovered).flatten(), chrome.then(|| "把窗口拖到高亮区域，松开鼠标即可吸附".to_string())),
+            Mode::Select => (chrome.then_some(a.hovered).flatten(), chrome.then(|| "把鼠标移到另一个区域，松开即可吸附".to_string())),
         };
         OverlayView {
             visible: true,
@@ -207,13 +299,13 @@ impl Engine {
             work: info.work,
             hint: hint.unwrap_or_default(),
             warning: if chrome { a.warning.clone() } else { None },
-            preview,
             hotkey: a.hotkey.clone(),
         }
     }
 
     /// 快捷键按下：开始一次 Drag 或 Select 会话。未授权时仍显示叠加层与警告，并弹出系统授权提示。
     pub fn begin(self: &Arc<Self>, config: &Config) -> BeginOutcome {
+        if self.is_editing() { return BeginOutcome::AlreadyActive; }
         if !config.enabled { return BeginOutcome::Disabled; }
         let infos = self.infos();
         if infos.is_empty() { return BeginOutcome::Unavailable; }
@@ -236,27 +328,6 @@ impl Engine {
                 mode: if down { Mode::Drag } else { Mode::Select },
                 layout, hotkey: config.hotkey.clone(), display, pointer, hovered, warning, target,
                 initial_hovered: hovered,
-            });
-        }
-        self.present();
-        BeginOutcome::Shown
-    }
-
-    /// 桌面预览：忽略启用开关和权限，轮播高亮当前策略的区域。
-    pub fn preview(self: &Arc<Self>, config: &Config) -> BeginOutcome {
-        let infos = self.infos();
-        if infos.is_empty() { return BeginOutcome::Unavailable; }
-        let pointer = native::pointer_top_left();
-        let display = display_at(&infos, pointer);
-        let now = Instant::now();
-        {
-            let Ok(mut inner) = self.inner.lock() else { return BeginOutcome::Unavailable };
-            inner.session = Session::Active(Active {
-                mode: Mode::Preview { started: now },
-                layout: config.active_layout().clone(),
-                hotkey: config.hotkey.clone(),
-                display, pointer, hovered: Some(0), warning: None, target: None,
-                initial_hovered: Some(0),
             });
         }
         self.present();
@@ -295,20 +366,14 @@ impl Engine {
         if let Some(req) = request { self.perform_snap(req); }
     }
 
-    /// 取消当前会话（关闭开关、切换策略时调用）。
+    /// 取消当前会话（关闭开关、切换策略时调用）：吸附和桌面编辑器都取消。
     pub fn cancel(&self) {
-        let was_active = {
-            let Ok(mut inner) = self.inner.lock() else { return };
-            let was = matches!(inner.session, Session::Active(_));
-            inner.session = Session::Idle;
-            was
-        };
-        if was_active { self.hide_all(); }
+        self.cancel_snap_only();
+        self.edit_cancel();
     }
 
     /// overlay 的 poll：每 16 ms 推进一次会话并刷新自己那份视图；返回视图是否变化。
     pub fn poll_overlay(&self, ui: &mut OverlayUiState, tx: &mut Tx) -> bool {
-        let now = Instant::now();
         let infos = self.infos();
         let pointer = native::pointer_top_left();
         let down = native::left_mouse_down();
@@ -324,14 +389,6 @@ impl Engine {
                 return changed;
             };
             match &mut a.mode {
-                Mode::Preview { started } => {
-                    if now.saturating_duration_since(*started) >= PREVIEW_DURATION {
-                        inner.session = Session::Idle;
-                        hide = true;
-                    } else {
-                        keep = true;
-                    }
-                }
                 Mode::Drag => {
                     let display = display_at(&infos, pointer);
                     a.display = display;
@@ -443,12 +500,6 @@ pub fn hover_at(layout: &Layout, info: &DisplayInfo, pointer: (f64, f64)) -> Opt
     layout.hit_zone(nx, ny)
 }
 
-fn preview_hovered(zone_count: usize, elapsed: Duration) -> usize {
-    if zone_count == 0 { return 0; }
-    let step = PREVIEW_CYCLE.as_millis().max(1);
-    ((elapsed.as_millis() / step) as usize) % zone_count
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -486,15 +537,6 @@ mod tests {
         let quad = &preset_layouts()[3]; // 四宫格
         let target = zone_target(&i, quad.zones[3]);
         assert_eq!(target, [100.0 + 800.0, 50.0 + 25.0 + 487.5, 800.0, 487.5]);
-    }
-
-    #[test]
-    fn preview_cycles_through_zones_and_wraps() {
-        assert_eq!(preview_hovered(3, Duration::from_millis(0)), 0);
-        assert_eq!(preview_hovered(3, Duration::from_millis(700)), 1);
-        assert_eq!(preview_hovered(3, Duration::from_millis(1400)), 2);
-        assert_eq!(preview_hovered(3, Duration::from_millis(2000)), 0);
-        assert_eq!(preview_hovered(0, Duration::from_millis(10)), 0);
     }
 
     #[test]

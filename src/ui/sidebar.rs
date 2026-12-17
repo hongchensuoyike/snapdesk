@@ -20,7 +20,7 @@ pub fn sidebar(s: &State, p: &Palette) -> El {
         .radius(11.0).fill(alpha(p.accent, 0.07)).border(1.0, alpha(p.accent, 0.42)).border_dash(5.0, 4.0)
         .hover_fill(alpha(p.accent, 0.16)).cursor(Cursor::Pointer)
         .child(text("+  新建策略").font(font(13.0, 660.0)).color(rgb(168, 208, 255)));
-    new_btn = new_btn.on_press(|s: &mut State| s.duplicate_layout());
+    new_btn = new_btn.on_press(|s: &mut State| s.new_layout_on_desktop());
 
     let can_delete = s.config.layouts.len() > 1;
     let mut delete = row().key("delete-layout").role("button").label("删除当前策略").focusable(can_delete).h(34.0).px(10.0).radius(9.0).center().gap(5.0);
@@ -50,8 +50,9 @@ pub fn sidebar(s: &State, p: &Palette) -> El {
         .child(el().h(20.0).px(7.0).radius(10.0).center().fill(white(0.06))
             .child(text(format!("{} 套", s.config.layouts.len())).font(font(11.0, 600.0)).color(p.text_faint)));
 
+    // 顶部留出 macOS 红黄绿交通灯按钮的位置，避免品牌标题块被遮挡
     col().key("sidebar").w(268.0).h_full().fill(p.sidebar).border_sides([0.0, 1.0, 0.0, 0.0], p.border)
-        .child(col().w_full().h_full().padding(16.0).gap(12.0)
+        .child(col().w_full().h_full().px(16.0).pt(30.0).pb(16.0).gap(12.0)
             .child(brand)
             .child(section)
             .child(list_scroll)

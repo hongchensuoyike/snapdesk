@@ -215,6 +215,12 @@ pub fn left_mouse_down() -> bool {
     (NSEvent::pressedMouseButtons() & 1) != 0
 }
 
+/// Shift 键当前是否按下（桌面编辑器用它切换横/竖分割线）。
+pub fn shift_down() -> bool {
+    // SAFETY: 只读当前修饰键状态，可在主线程安全调用。
+    (NSEvent::modifierFlags_class().0 as u64 & MOD_SHIFT) != 0
+}
+
 fn own_pid() -> i32 { std::process::id() as i32 }
 
 #[derive(Clone, Debug)]
@@ -595,6 +601,7 @@ mod tests {
         let (x, y) = pointer_top_left();
         assert!(x.is_finite() && y.is_finite());
         let _ = left_mouse_down();
+        let _ = shift_down();
         let _ = frontmost_app_name();
     }
 }

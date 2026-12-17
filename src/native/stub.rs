@@ -13,6 +13,7 @@ pub fn prompt_trust() -> bool { false }
 pub fn open_accessibility_settings() {}
 pub fn pointer_top_left() -> (f64, f64) { (0.0, 0.0) }
 pub fn left_mouse_down() -> bool { false }
+pub fn shift_down() -> bool { false }
 #[derive(Clone, Debug)]
 pub struct TargetWindow {
     pub pid: i32,
