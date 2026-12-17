@@ -1,4 +1,4 @@
-//! 主界面的无窗口交互测试：策略列表管理、开关、只读预览不能编辑、全屏编辑入口。
+//! 主界面的无窗口交互测试：策略列表管理、只读预览不能编辑、全屏编辑入口、开关不重复出现。
 
 use rune::{Env, Runtime};
 
@@ -49,15 +49,12 @@ fn sidebar_clicks_switch_layouts_and_manage_layouts() {
 }
 
 #[test]
-fn enable_switch_toggles_and_layout_carries_state() {
-    let mut rt = app();
-    assert!(rt.state.config.enabled);
-    rt.click("enable-switch");
-    step(&mut rt);
-    assert!(!rt.state.config.enabled);
-    rt.click("enable-switch");
-    step(&mut rt);
-    assert!(rt.state.config.enabled);
+fn enable_switch_is_not_duplicated_in_main_window() {
+    let rt = app();
+    assert!(rt.find("enable-switch").is_none(), "主窗口不再重复放启用开关，统一由顶部系统栏菜单控制");
+    let (dl, _) = rt.presented("delete-layout").expect("删除按钮已显示");
+    let (ed, _) = rt.presented("desktop-edit").expect("全屏编辑按钮已显示");
+    assert!(dl[0] + dl[1] <= ed[0], "删除按钮应在全屏编辑左侧");
 }
 
 #[test]

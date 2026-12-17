@@ -1,4 +1,4 @@
-//! 主窗口状态与界面动作（策略管理 / 全屏编辑入口 / 开关 / 权限 / 快捷键回调）。
+//! 主窗口状态与界面动作（策略管理 / 全屏编辑入口 / 权限 / 快捷键回调）。
 //! 主窗口不再提供画布拖拽式区域编辑，所有布局编辑都在桌面全屏蒙版编辑器里完成。
 
 use std::sync::Arc;
@@ -132,7 +132,7 @@ impl State {
     pub fn begin_snap(&mut self) {
         match self.engine.begin(&self.config) {
             BeginOutcome::Shown => { self.notice = None; }
-            BeginOutcome::Disabled => { self.notice = Some("分屏已暂停：打开右上角的「启用」开关后再试".into()); }
+            BeginOutcome::Disabled => { self.notice = Some("分屏已暂停：在顶部菜单栏勾选「启用分屏」后再试".into()); }
             BeginOutcome::AlreadyActive => {}
             BeginOutcome::Unavailable => { self.notice = Some("叠加层不可用：当前运行环境没有可用的屏幕".into()); }
         }
@@ -194,12 +194,7 @@ impl State {
         self.persist();
     }
 
-    pub fn toggle_enabled(&mut self) {
-        self.config.enabled = !self.config.enabled;
-        if !self.config.enabled { self.engine.cancel(); }
-        self.persist();
     }
-}
 
 /// 主窗口 poll：定期同步吸附结果、桌面编辑器结果与权限状态（有变化才重绘，空闲时不画帧）。
 pub fn main_poll(s: &mut State, _t: f64, tx: &mut Tx) -> bool {
