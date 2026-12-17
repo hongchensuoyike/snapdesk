@@ -64,20 +64,17 @@ fn layout_item(idx: usize, layout: &Layout, selected: bool, can_delete: bool, la
     let name_color = if selected { p.text } else { srgb(176, 180, 193) };
     let name = display_name(layout, lang);
     let count = layout.zones.len().to_string();
-    let mut item = row().key(format!("layout-item-{idx}")).role("button").label(tf(lang, Key::LayoutItemLabel, &[&name, &count]))
+    row().key(format!("layout-item-{idx}")).role("button").label(tf(lang, Key::LayoutItemLabel, &[&name, &count]))
         .focusable(true).w_full().h(ITEM_H).pl(9.0).pr(6.0).gap(10.0).center_y().radius(9.0)
-        .fill(fill).hover_fill(hover).cursor(Cursor::Pointer)
+        .fill(fill).hover_fill(hover).cursor(Cursor::Pointer).hover_group()
         .on_press(move |s: &mut State| s.select_layout(idx))
         .child(thumb(layout, selected, p))
         .child(text(&name).font(font(13.0, if selected { 640.0 } else { 520.0 })).color(name_color).max_lines(1))
-        .child(el().grow(1.0));
-    if selected {
-        item = item.child(delete_button(idx, can_delete, lang, p));
-    }
-    item
+        .child(el().grow(1.0))
+        .child(delete_button(idx, can_delete, lang, p).group_opacity(if selected { 1.0 } else { 0.0 }, 1.0))
 }
 
-/// 当前策略行右侧的减号，与上方「新建策略」的加号同列对齐。
+/// 策略行右侧的减号，与上方「新建策略」的加号同列对齐；当前策略行常显，其余行悬停或聚焦时显示。
 fn delete_button(idx: usize, can_delete: bool, lang: Lang, p: &Palette) -> El {
     let mut btn = row().key(format!("delete-layout-{idx}")).role("button").label(tr(lang, Key::DeleteLayout)).focusable(can_delete)
         .size(26.0, 26.0).center().radius(7.0).fill(white(0.0));

@@ -29,11 +29,25 @@ fn sidebar_clicks_switch_layouts_and_manage_layouts() {
     let (ed, _) = rt.presented("desktop-edit").expect("全屏编辑按钮已显示");
     assert!(dl[0] + dl[1] < ed[0], "删除入口已从主区顶部移回左侧列表");
 
+    // 未选中的策略行减号默认透明，指针移上去（悬停）即显示。
+    let (dl1, op1) = rt.presented("delete-layout-1").expect("未选中行的减号仍在布局中");
+    assert!(op1 < 0.05, "未悬停的减号应隐藏: opacity={op1}");
+    let (hx, hy) = rt.find("layout-item-1").expect("策略行可定位");
+    rt.pointer_move(hx, hy);
+    step(&mut rt);
+    let (_, op1) = rt.presented("delete-layout-1").unwrap();
+    assert!(op1 > 0.95, "悬停策略行应显示减号: opacity={op1}");
+    assert_eq!(rt.state.config.active_layout().name, "左右对半", "悬停不应切换策略");
+    assert!(dl1[0] > 0.0, "减号位置有效");
+
     rt.click("layout-item-2");
     step(&mut rt);
     assert_eq!(rt.state.config.active_layout().name, "三列并排");
-    assert!(rt.find("delete-layout-0").is_none(), "减号只跟随当前策略行");
-    assert!(rt.find("delete-layout-2").is_some(), "减号移动到新选中的策略行");
+    for _ in 0..12 { step(&mut rt); }
+    let (_, op0) = rt.presented("delete-layout-0").unwrap();
+    let (_, op2) = rt.presented("delete-layout-2").unwrap();
+    assert!(op0 < 0.05, "离开后未选中行的减号应隐藏: opacity={op0}");
+    assert!(op2 > 0.95, "当前策略行的减号保持显示: opacity={op2}");
 
     rt.click("new-layout");
     step(&mut rt);
