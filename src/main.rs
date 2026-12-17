@@ -17,16 +17,6 @@ use snapdesk::state::{State, main_poll};
 use snapdesk::store::{self, ConfigStore};
 use snapdesk::ui::main_view;
 
-/// Rune 的无窗口工具参数（--snap/--tree/...）出现时按无窗口模式运行：
-/// 不创建叠加层、不读写真实配置，只用内置预设渲染主界面。
-fn is_headless() -> bool {
-    std::env::args().skip(1).any(|a| {
-        matches!(a.as_str(),
-            "--snap" | "--tree" | "--script" | "--list-scenes" | "--list-windows" | "--trace" | "--strip"
-            | "--video" | "--html" | "--desktop" | "--first-pixels" | "--window")
-    })
-}
-
 fn hotkey_handler(s: &mut State, ev: GlobalShortcutEvent, _tx: &mut Tx) { s.on_hotkey(ev); }
 
 fn scene_default(_: &mut State) {}
@@ -109,7 +99,10 @@ fn main_spec() -> AppSpec<State> {
 }
 
 fn main() {
-    let headless = is_headless();
+    // 用 Rune 的公开判断（解析 --snap/--tree/--script/... 等无窗口工具参数，包括上游以后新增的），
+    // 不再在 App 里维护一份容易漏更新的参数表。无窗口模式不创建叠加层、不读写真实配置，
+    // 只用内置预设渲染主界面。注意 release 构建需 Rune 的 tooling/hot 特性才启用参数解析。
+    let headless = rune::is_headless();
     // 非打包运行时保证只跑一个实例（第二次启动会把请求交给已有实例并退出）；
     // 无窗口快照不参与单实例，避免正式版开着时没法生成快照。
     if !headless && !rune::single_instance("com.xduncle.snapdesk") { return; }
@@ -155,6 +148,15 @@ fn main() {
             }
         }
         let app_handle = app.handle();
+        // 配置一变化就唤醒主窗口同步视图（系统栏、桌面编辑器修改后不必等下一次 poll）。
+        // AppHandle::update_if 把闭包排到 UI 线程按序执行；与主窗口自己的提交重复时
+        // sync_store 看到 seq 已一致返回 false，不会多画一帧。
+        if !headless {
+            let wake = app_handle.clone();
+            config_store.subscribe(Arc::new(move || {
+                wake.update_if(|s: &mut State, _tx| s.sync_store());
+            }));
+        }
         // 主窗口句柄留给系统栏的「打开 SnapDesk 窗口」：把已经显示在其他 Space 的窗口
         // 同步搬到当前 Space 并置前（无窗口模式不会触发 on_created，也不安装系统栏）。
         let main_window: menubar::MainWindowSlot = Arc::new(std::sync::Mutex::new(None));

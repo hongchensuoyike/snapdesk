@@ -48,22 +48,28 @@ impl Engine {
         self.editor.outcome.lock().map(|o| o.clone()).unwrap_or_default()
     }
 
+    /// 编辑草稿的视图快照。先在 state 锁里克隆草稿字段并释放锁，再读配置语言（config 锁），
+    /// 避免 state → store 两把锁嵌套持有。
     fn edit_snapshot(&self, display: usize) -> EditorView {
-        let Ok(edit) = self.editor.state.lock() else { return EditorView::default() };
-        let Some(st) = edit.as_ref() else { return EditorView::default() };
-        if st.display != display { return EditorView::default(); }
+        let draft = {
+            let Ok(edit) = self.editor.state.lock() else { return EditorView::default() };
+            let Some(st) = edit.as_ref() else { return EditorView::default() };
+            if st.display != display { return EditorView::default(); }
+            (st.layout.clone(), st.work, st.horizontal, st.guide, st.marquee, st.marquee_zones.clone(), st.can_confirm())
+        };
+        let (layout, work, horizontal, guide, marquee, marquee_zones, can_confirm) = draft;
         let lang = self.lang();
         EditorView {
             visible: true,
-            name: display_name(&st.layout, lang),
+            name: display_name(&layout, lang),
             lang,
-            zones: st.layout.zones.clone(),
-            work: st.work,
-            horizontal: st.horizontal,
-            guide: st.guide,
-            marquee: st.marquee,
-            marquee_zones: st.marquee_zones.clone(),
-            can_confirm: st.can_confirm(),
+            zones: layout.zones,
+            work,
+            horizontal,
+            guide,
+            marquee,
+            marquee_zones,
+            can_confirm,
         }
     }
 

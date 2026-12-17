@@ -97,35 +97,54 @@ impl State {
         }
     }
 
-    /// 切换界面语言：立即刷新当前窗口、系统栏菜单和叠加层，并保存配置。
-    pub fn set_language(&mut self, id: &str) {
-        if self.config.language == id { return; }
-        self.config.language = id.to_string();
+    /// 把共享 store 的最新快照同步到主窗口视图。
+    /// 当前策略换了（例如系统栏、桌面编辑器改了 active）时，名称输入框跟着换成新策略的名字；
+    /// 只有确实换了策略或调用方要求（切换语言 / 失败回滚）时才覆盖输入框，避免打断正在输入的名字。
+    fn sync_view(&mut self, cfg: Config, refresh_name: bool) {
+        let active_changed = cfg.active != self.config.active;
+        self.config = cfg;
+        self.config_seq = self.store.seq();
         self.lang = self.config.lang();
-        let name = display_name(self.config.active_layout(), self.lang);
-        self.name_edit.replace_text(name);
-        self.persist();
+        if refresh_name || active_changed {
+            let name = display_name(self.config.active_layout(), self.lang);
+            self.name_edit.replace_text(name);
+        }
     }
 
-    /// 把当前内存副本提交给共享 ConfigStore：先成功落盘再提交；失败时回滚界面状态并提示。
-    pub fn persist(&mut self) {
-        let candidate = self.config.clone();
-        match self.store.update(move |cfg| *cfg = candidate) {
+    /// 把共享 ConfigStore 的最新快照同步回主窗口视图；配置序号没变返回 false（不触发重绘）。
+    /// 主窗口 poll 和 ConfigStore 变更订阅（AppHandle::update_if）都走这里。
+    pub fn sync_store(&mut self) -> bool {
+        if self.store.seq() == self.config_seq { return false; }
+        let cfg = self.store.snapshot();
+        self.sync_view(cfg, true);
+        true
+    }
+
+    /// 在共享 ConfigStore 的最新配置上按意图修改一个字段或一块数据，
+    /// 不提交主窗口持有的整份副本，避免覆盖系统栏或桌面编辑器的并发修改。
+    /// 先落盘再提交；失败时回滚视图并显示提示。
+    fn commit(&mut self, f: impl FnOnce(&mut Config), refresh_name: bool) -> bool {
+        match self.store.update(f) {
             Ok(cfg) => {
-                self.config = cfg;
-                self.config_seq = self.store.seq();
+                self.sync_view(cfg, refresh_name);
                 if !self.headless { self.notice = None; }
+                true
             }
             Err(err) => {
                 eprintln!("snapdesk: {err}");
-                self.config = self.store.snapshot();
-                self.config_seq = self.store.seq();
-                self.lang = self.config.lang();
-                let name = display_name(self.config.active_layout(), self.lang);
-                self.name_edit.replace_text(name);
+                let snapshot = self.store.snapshot();
+                self.sync_view(snapshot, true);
                 self.notice = Some(err);
+                false
             }
         }
+    }
+
+    /// 切换界面语言：立即刷新当前窗口、系统栏菜单和叠加层，并保存配置。
+    pub fn set_language(&mut self, id: &str) {
+        if self.config.language == id { return; }
+        let next = id.to_string();
+        self.commit(move |cfg| cfg.language = next, true);
     }
 
     pub fn refresh_permission(&mut self) {
@@ -161,11 +180,15 @@ impl State {
     }
 
     pub fn begin_snap(&mut self) {
-        match self.engine.begin(&self.config) {
+        // 与纯修饰键路径（Engine::shortcut_pressed）保持一致：从共享 ConfigStore 读最新配置，
+        // 不用主窗口可能滞后一份 poll 周期的视图副本，避免系统栏刚切换策略/暂停后仍按旧值吸附。
+        let config = self.store.snapshot();
+        let lang = config.lang();
+        match self.engine.begin(&config) {
             BeginOutcome::Shown => { self.notice = None; }
-            BeginOutcome::Disabled => { self.notice = Some(tr(self.lang, Key::NoticeDisabled).into()); }
+            BeginOutcome::Disabled => { self.notice = Some(tr(lang, Key::NoticeDisabled).into()); }
             BeginOutcome::AlreadyActive => {}
-            BeginOutcome::Unavailable => { self.notice = Some(tr(self.lang, Key::NoticeNoOverlay).into()); }
+            BeginOutcome::Unavailable => { self.notice = Some(tr(lang, Key::NoticeNoOverlay).into()); }
         }
         if !self.headless { self.permission_trusted = native::is_trusted(); }
     }
@@ -174,38 +197,42 @@ impl State {
 
     pub fn select_layout(&mut self, idx: usize) {
         let Some(layout) = self.config.layouts.get(idx) else { return };
-        if self.config.active == layout.id { return; }
+        let id = layout.id.clone();
+        if self.config.active == id { return; }
         self.engine.cancel();
-        self.config.active = layout.id.clone();
-        let name = display_name(layout, self.lang);
-        self.name_edit.replace_text(name);
-        self.persist();
+        self.commit(move |cfg| cfg.active = id, true);
     }
 
     pub fn rename_layout(&mut self) {
         let name = self.name_edit.text.trim().to_string();
         let name = if name.is_empty() { tr(self.lang, Key::UntitledLayout).to_string() } else { name };
         if self.config.active_layout().name == name { return; }
-        self.config.active_layout_mut().name = name;
-        self.persist();
+        // 按策略 id 改名：即使期间系统栏把 active 切到了别的策略，也只改用户正在编辑的这一套。
+        let id = self.config.active.clone();
+        self.commit(move |cfg| {
+            if let Some(layout) = cfg.layouts.iter_mut().find(|l| l.id == id) {
+                layout.name = name;
+            }
+        }, false);
     }
 
     /// 「新建策略」：新增一套从整块工作区开始的策略，并直接进入桌面全屏蒙版编辑。
     pub fn new_layout_on_desktop(&mut self) {
         self.engine.cancel();
-        self.config.new_blank_layout(self.lang);
-        let name = display_name(self.config.active_layout(), self.lang);
-        self.name_edit.replace_text(name);
-        self.persist();
-        self.edit_on_desktop();
+        let lang = self.store.lang();
+        let created = self.commit(move |cfg| { cfg.new_blank_layout(lang); }, true);
+        if created { self.edit_on_desktop(); }
     }
 
     /// 「全屏编辑」：在当前桌面的半透明蒙版上用分割线直接调整当前策略。
     pub fn edit_on_desktop(&mut self) {
-        match self.engine.begin_edit(&self.config) {
+        // 从共享 ConfigStore 读最新配置（系统栏可能刚切了策略或语言）。
+        let config = self.store.snapshot();
+        let lang = config.lang();
+        match self.engine.begin_edit(&config) {
             BeginOutcome::Shown => { self.notice = None; }
             BeginOutcome::Unavailable => {
-                self.notice = Some(tr(self.lang, Key::NoticeNoDesktopOverlay).into());
+                self.notice = Some(tr(lang, Key::NoticeNoDesktopOverlay).into());
             }
             BeginOutcome::Disabled | BeginOutcome::AlreadyActive => {}
         }
@@ -214,19 +241,12 @@ impl State {
     pub fn delete_layout(&mut self) {
         if self.config.layouts.len() <= 1 { return; }
         self.engine.cancel();
-        if self.config.remove_active() {
-            let name = display_name(self.config.active_layout(), self.lang);
-            self.name_edit.replace_text(name);
-            self.persist();
-        }
+        self.commit(|cfg| { cfg.remove_active(); }, true);
     }
 
     pub fn reset_defaults(&mut self) {
         self.engine.cancel();
-        self.config.reset_presets();
-        let name = display_name(self.config.active_layout(), self.lang);
-        self.name_edit.replace_text(name);
-        self.persist();
+        self.commit(|cfg| cfg.reset_presets(), true);
     }
 
     }
@@ -248,15 +268,7 @@ pub fn main_poll(s: &mut State, _t: f64, tx: &mut Tx) -> bool {
         }
     }
     // 系统栏或桌面编辑器改了配置时，把 ConfigStore 的最新快照同步回主窗口视图。
-    let seq = s.store.seq();
-    if seq != s.config_seq {
-        s.config_seq = seq;
-        s.config = s.store.snapshot();
-        s.lang = s.config.lang();
-        let name = display_name(s.config.active_layout(), s.lang);
-        s.name_edit.replace_text(name);
-        changed = true;
-    }
+    if s.sync_store() { changed = true; }
     let latest = s.engine.result();
     if latest.seq != s.status.seq { s.status = latest; changed = true; }
     let trusted = native::is_trusted();

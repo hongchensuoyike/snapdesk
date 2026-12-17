@@ -1,14 +1,8 @@
 //! 非 macOS 平台的空实现（本项目只面向 macOS 桌面）。
+//! 公共数据类型（SnapOk / SnapResult / TargetWindow）在 `native` 模块里统一声明，两边共用。
 
 use crate::i18n::{Key, Lang, tr};
-
-#[derive(Clone, Debug)]
-pub struct SnapOk {
-    pub app: String,
-    pub actual: [f64; 4],
-}
-
-pub type SnapResult = Result<SnapOk, String>;
+use crate::native::{SnapResult, TargetWindow};
 
 pub fn is_trusted() -> bool { false }
 pub fn prompt_trust() -> bool { false }
@@ -17,12 +11,6 @@ pub fn pointer_top_left() -> (f64, f64) { (0.0, 0.0) }
 pub fn left_mouse_down() -> bool { false }
 pub fn shift_down() -> bool { false }
 pub fn system_language_tag() -> String { "en-US".into() }
-#[derive(Clone, Debug)]
-pub struct TargetWindow {
-    pub pid: i32,
-    pub bounds: [f64; 4],
-    pub owner: String,
-}
 
 pub fn target_at(_point: (f64, f64), _lang: Lang) -> Option<TargetWindow> { None }
 pub fn snap_target(_target: &TargetWindow, _frame: [f64; 4], lang: Lang) -> SnapResult {

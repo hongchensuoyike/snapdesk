@@ -149,6 +149,41 @@ fn hotkey_snap_reads_latest_shared_config_not_stale_window_copy() {
 }
 
 #[test]
+fn failed_save_rolls_back_view_and_shows_notice() {
+    let blocker = std::env::temp_dir().join(format!("snapdesk-ui-save-fail-{}", std::process::id()));
+    let _ = std::fs::remove_file(&blocker);
+    // 让配置路径的父级变成普通文件，create_dir_all 必然失败。
+    std::fs::write(&blocker, b"x").unwrap();
+    let store = crate::store::ConfigStore::at_path(crate::model::Config::default(), blocker.join("config.json"));
+    let engine = Engine::with_store(store);
+    let mut rt = Runtime::new(State::new(engine, true), main_view, (1140.0, 790.0), Env::new(true, 2.0));
+    rt.frame(0.0);
+    let before = rt.state.config.clone();
+    rt.state.set_language("en");
+    assert_eq!(rt.state.config, before, "写盘失败时主窗口视图回滚");
+    assert_eq!(rt.state.lang, before.lang());
+    let notice = rt.state.notice.clone().unwrap_or_default();
+    assert!(!notice.is_empty(), "保存失败要给出提示");
+    let _ = std::fs::remove_file(&blocker);
+}
+
+#[test]
+fn sync_store_pulls_external_change_and_refreshes_name() {
+    let mut rt = app();
+    rt.state.store.update(|c| {
+        c.active = "preset-work".into();
+        c.language = "en".into();
+    }).unwrap();
+    assert!(rt.state.config.active != "preset-work", "主窗口视图同步前还是旧配置");
+    assert!(rt.state.sync_store(), "序号变化时应同步并需要重绘");
+    assert_eq!(rt.state.config.active, "preset-work");
+    assert_eq!(rt.state.lang, crate::i18n::Lang::En);
+    let expected = crate::model::display_name(rt.state.config.active_layout(), rt.state.lang);
+    assert_eq!(rt.state.name_edit.text, expected);
+    assert!(!rt.state.sync_store(), "已同步后不重复重绘");
+}
+
+#[test]
 fn main_window_preview_is_read_only_without_edit_controls() {
     let mut rt = app();
     for gone in ["split-vertical", "split-horizontal", "add-zone", "remove-zone", "zone-resize-0", "preview-overlay"] {

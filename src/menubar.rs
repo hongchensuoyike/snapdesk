@@ -244,20 +244,28 @@ fn on_menu(app: &AppHandle<State>, tray: &Arc<TrayController>, main_window: &Mai
     }
 }
 
+/// 系统栏里的配置写入失败：除了日志，还把错误放到主窗口状态行，避免用户点了菜单却毫无反馈。
+fn report_store_error(tray: &TrayController, err: String) {
+    eprintln!("snapdesk: {err}");
+    if let Some(engine) = tray.engine.upgrade() {
+        engine.report_error(err);
+    }
+}
+
 /// 系统栏里选择了某一套策略：取消当前会话，切换 active；落盘与菜单刷新由 ConfigStore 统一完成。
 fn select_layout(tray: &TrayController, layout_id: &str) {
     let cfg = tray.store.snapshot();
     if cfg.active == layout_id || !cfg.layouts.iter().any(|l| l.id == layout_id) { return; }
     if let Some(engine) = tray.engine.upgrade() { engine.cancel(); }
     if let Err(err) = tray.store.update(|c| c.active = layout_id.to_string()) {
-        eprintln!("snapdesk: {err}");
+        report_store_error(tray, err);
     }
 }
 
 fn toggle_enabled(tray: &TrayController) {
     let enable = !tray.store.snapshot().enabled;
     if let Err(err) = tray.store.update(|c| c.enabled = enable) {
-        eprintln!("snapdesk: {err}");
+        report_store_error(tray, err);
         return;
     }
     if !enable {
@@ -301,7 +309,7 @@ pub fn sync_login_on_startup(tray: Arc<TrayController>) {
 fn toggle_login(tray: &Arc<TrayController>) {
     let next = !tray.state().is_on();
     if let Err(err) = tray.store.update(|c| c.launch_at_login = next) {
-        eprintln!("snapdesk: {err}");
+        report_store_error(tray, err);
         return;
     }
     tray.set_login_on_main(if next { LoginState::Enabled } else { LoginState::Disabled });
@@ -385,6 +393,26 @@ mod tests {
         assert!(labels.iter().any(|l| l == "Enable snapping"), "{labels:?}");
         assert!(labels.iter().any(|l| l == "Quit SnapDesk"), "{labels:?}");
         assert!(!labels.iter().any(|l| l.contains("退出")), "{labels:?}");
+    }
+
+    #[test]
+    fn tray_save_failure_is_reported_to_main_window_status() {
+        let blocker = std::env::temp_dir().join(format!("snapdesk-tray-fail-{}", std::process::id()));
+        let _ = std::fs::remove_file(&blocker);
+        std::fs::write(&blocker, b"x").unwrap();
+        let store = ConfigStore::at_path(Config::default(), blocker.join("config.json"));
+        let engine = Engine::with_store(store.clone());
+        let tray = Arc::new(TrayController {
+            tray: OnceLock::new(),
+            login: AtomicU8::new(LoginState::Unknown.code()),
+            store: store.clone(),
+            engine: Arc::downgrade(&engine),
+        });
+        toggle_enabled(&tray);
+        let result = engine.result();
+        assert!(!result.ok && !result.message.is_empty(), "写盘失败应把错误交给主窗口状态行: {result:?}");
+        assert!(store.snapshot().enabled, "写盘失败时配置保持原样");
+        let _ = std::fs::remove_file(&blocker);
     }
 
     #[test]

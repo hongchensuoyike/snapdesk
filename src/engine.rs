@@ -176,6 +176,9 @@ impl Engine {
         }
     }
 
+    /// 把非吸附类错误（例如系统栏写配置失败）放到主窗口状态行展示。
+    pub(crate) fn report_error(&self, message: String) { self.set_result(false, message); }
+
     pub(crate) fn hide_all(&self) {
         if let Ok(list) = self.overlays.lock() {
             for slot in list.iter() { slot.handle.hide(); }
@@ -206,10 +209,8 @@ impl Engine {
         }
     }
 
-    fn snapshot(&self, index: usize) -> OverlayView {
-        let Some(info) = self.info(index) else { return OverlayView::default() };
-        let Ok(inner) = self.inner.lock() else { return OverlayView::default() };
-        let Session::Active(a) = &inner.session else { return OverlayView::default() };
+    /// 由一份已锁定的会话快照生成某块屏幕的叠加层视图（纯数据转换，不碰锁和原生状态）。
+    fn view_snapshot(info: &DisplayInfo, a: &Active, index: usize) -> OverlayView {
         let chrome = a.display == index;
         let (hovered, hint_key) = match &a.mode {
             Mode::Drag => (chrome.then_some(a.hovered).flatten(), chrome.then_some(Key::OverlayHintDrag)),
@@ -226,6 +227,14 @@ impl Engine {
             warning: if chrome { a.warning.clone() } else { None },
             hotkey: a.hotkey.clone(),
         }
+    }
+
+    /// 某块屏幕当前的叠加层视图。先取屏幕信息（overlays 锁）再读会话（inner 锁），两把锁不嵌套持有。
+    fn snapshot(&self, index: usize) -> OverlayView {
+        let Some(info) = self.info(index) else { return OverlayView::default() };
+        let Ok(inner) = self.inner.lock() else { return OverlayView::default() };
+        let Session::Active(a) = &inner.session else { return OverlayView::default() };
+        Self::view_snapshot(&info, a, index)
     }
 
     /// 快捷键按下：开始一次 Drag 或 Select 会话。未授权时仍显示叠加层与警告，并弹出系统授权提示。
@@ -299,6 +308,7 @@ impl Engine {
     }
 
     /// overlay 的 poll：每 16 ms 推进一次会话并刷新自己那份视图；返回视图是否变化。
+    /// 推进状态和生成视图在同一次加锁里完成，锁外只做隐藏、唤醒和吸附调用。
     pub fn poll_overlay(&self, ui: &mut OverlayUiState, tx: &mut Tx) -> bool {
         let infos = self.infos();
         let pointer = native::pointer_top_left();
@@ -306,41 +316,38 @@ impl Engine {
         let mut hide = false;
         let mut keep = false;
         let mut request: Option<SnapRequest> = None;
-        {
+        let snapshot = {
             let Ok(mut inner) = self.inner.lock() else { return false };
-            let Session::Active(a) = &mut inner.session else {
-                let snapshot = OverlayView::default();
-                let changed = ui.view != snapshot;
-                ui.view = snapshot;
-                return changed;
-            };
-            match &mut a.mode {
-                Mode::Drag => {
+            match &mut inner.session {
+                Session::Idle => OverlayView::default(),
+                Session::Active(a) => {
                     let display = display_at(&infos, pointer);
                     a.display = display;
                     a.pointer = pointer;
                     a.hovered = infos.get(display).and_then(|info| hover_at(&a.layout, info, pointer));
-                    if !down {
-                        request = Some(SnapRequest { layout: a.layout.clone(), lang: a.lang, display, hovered: a.hovered, pointer, target: None });
-                        inner.session = Session::Idle;
-                        hide = true;
-                    } else {
-                        keep = true;
+                    match &mut a.mode {
+                        Mode::Drag => {
+                            if !down {
+                                request = Some(SnapRequest { layout: a.layout.clone(), lang: a.lang, display, hovered: a.hovered, pointer, target: None });
+                                inner.session = Session::Idle;
+                                hide = true;
+                                OverlayView::default()
+                            } else {
+                                keep = true;
+                                infos.get(display).map(|info| Self::view_snapshot(info, a, ui.display)).unwrap_or_default()
+                            }
+                        }
+                        Mode::Select => {
+                            keep = true;
+                            infos.get(display).map(|info| Self::view_snapshot(info, a, ui.display)).unwrap_or_default()
+                        }
                     }
                 }
-                Mode::Select => {
-                    let display = display_at(&infos, pointer);
-                    a.display = display;
-                    a.pointer = pointer;
-                    a.hovered = infos.get(display).and_then(|info| hover_at(&a.layout, info, pointer));
-                    keep = true;
-                }
             }
-        }
-        if hide { self.hide_all(); }
-        let snapshot = self.snapshot(ui.display);
+        };
         let changed = ui.view != snapshot;
         if changed { ui.view = snapshot; }
+        if hide { self.hide_all(); }
         if keep { tx.wake_after(POLL_INTERVAL); }
         if let Some(req) = request { self.perform_snap(req); }
         changed
@@ -393,8 +400,7 @@ fn select_cancel_reason(lang: Lang, has_target: bool, hovered: Option<usize>, in
 }
 
 fn snap_message(layout_name: &str, zone_idx: usize, target: [f64; 4], ok: &SnapOk, lang: Lang) -> String {
-    let off = (ok.actual[0] - target[0]).abs().max((ok.actual[1] - target[1]).abs())
-        .max((ok.actual[2] - target[2]).abs()).max((ok.actual[3] - target[3]).abs());
+    let off = native::rules::frame_offset(ok.actual, target);
     let zone = (zone_idx + 1).to_string();
     if off > 3.0 {
         let w = format!("{:.0}", ok.actual[2]);

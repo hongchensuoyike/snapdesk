@@ -60,7 +60,8 @@ cargo run --bin editor-preview -- --snap snapshots/editor-layout.png --scene lay
 - `src/i18n/` — 20 种界面语言文案表与 `Lang`/`tr`/`tf` 辅助 + 文案完整性 tests。
 - `src/ui/` — 主窗口视图：theme / widgets / sidebar / header / editor / main_view；纯函数 `&State -> El`。
 - `src/native/macos.rs` — macOS FFI：AXUIElement、CGWindowList、NSEvent（鼠标位置/左键/Shift/修饰键快捷键）、权限检查/提示/打开设置页。
-- `src/main.rs` — 入口：加载一次配置并创建共享 `ConfigStore` 与 `Engine`；每块屏幕创建吸附 `OverlaySpec` 和交互式编辑 `OverlaySpec` 并把 handle 注册进 Engine；主 App 用 `keep_running` + 全局快捷键监听 + 系统栏。
+- `src/native/rules.rs` — 平台桥接里的纯规则（无 unsafe、跨平台单测）：frame 误差与重试阈值、AX 窗口匹配打分、CGWindowList 过滤、修饰键状态转换、AX 错误文案；公共数据类型 SnapOk / TargetWindow / SnapResult 在 `native/mod.rs`，macOS 与 stub 共用。
+- `src/main.rs` — 入口：无窗口判断用 Rune 公开的 `rune::is_headless()`（不要在 App 里自己维护 CLI 参数表）；加载一次配置并创建共享 `ConfigStore` 与 `Engine`；每块屏幕创建吸附 `OverlaySpec` 和交互式编辑 `OverlaySpec` 并把 handle 注册进 Engine；主 App 用 `keep_running` + 全局快捷键监听 + 系统栏。
 - `src/bin/overlay_preview.rs` — 吸附叠加层设计预览（假桌面 + scenes），不参与真实吸附。
 - `src/bin/editor_preview.rs` — 桌面编辑器设计预览（假桌面 + 分割线/框选场景）。
 - `src/bin/native_probe.rs` — 原生诊断/验证：按进程名列窗口，`--snap` 把第一个窗口吸附到固定测试矩形并读回 bounds。

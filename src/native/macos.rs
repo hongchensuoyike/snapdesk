@@ -23,6 +23,8 @@ use rune::raw_window_handle::RawWindowHandle;
 
 use crate::i18n::{Key, Lang, tf, tr};
 use crate::model::ModifierCombo;
+use crate::native::rules::{self, AX_ERR_API_DISABLED};
+use crate::native::{SnapOk, SnapResult, TargetWindow};
 
 type CFTypeRef = *const c_void;
 type CFStringRef = *const c_void;
@@ -188,8 +190,6 @@ fn ax_trusted_raw() -> bool {
 /// 是否已获得「辅助功能」权限。
 pub fn is_trusted() -> bool { ax_trusted_raw() }
 
-const AX_ERR_API_DISABLED: i32 = -25211;
-
 /// 已授权返回 true；否则弹出系统的辅助功能授权提示（每次启动通常只弹一次）。
 pub fn prompt_trust() -> bool {
     if ax_trusted_raw() { return true; }
@@ -235,18 +235,10 @@ pub fn left_mouse_down() -> bool {
 /// Shift 键当前是否按下（桌面编辑器用它切换横/竖分割线）。
 pub fn shift_down() -> bool {
     // SAFETY: 只读当前修饰键状态，可在主线程安全调用。
-    (NSEvent::modifierFlags_class().0 as u64 & MOD_SHIFT) != 0
+    (NSEvent::modifierFlags_class().0 as u64 & rules::MOD_SHIFT) != 0
 }
 
 fn own_pid() -> i32 { std::process::id() as i32 }
-
-#[derive(Clone, Debug)]
-pub struct SnapOk {
-    pub app: String,
-    pub actual: [f64; 4],
-}
-
-pub type SnapResult = Result<SnapOk, String>;
 
 struct CgWindow {
     pid: i32,
@@ -286,20 +278,17 @@ fn cg_window_at(point: (f64, f64), lang: Lang) -> Option<CgWindow> {
             let dict = CFArrayGetValueAtIndex(array, i) as CFDictionaryRef;
             if dict.is_null() { continue; }
             let Some(pid) = dict_i32(dict, kCGWindowOwnerPID) else { continue };
-            if pid == own_pid() { continue; }
-            if dict_i32(dict, kCGWindowLayer).unwrap_or(0) != 0 { continue; }
-            if dict_f64(dict, kCGWindowAlpha).unwrap_or(1.0) < 0.05 { continue; }
+            let layer = dict_i32(dict, kCGWindowLayer).unwrap_or(0);
+            let alpha = dict_f64(dict, kCGWindowAlpha).unwrap_or(1.0);
             let bounds_ref = CFDictionaryGetValue(dict, kCGWindowBounds as *const c_void);
             if bounds_ref.is_null() { continue; }
             let mut rect = CGRect::default();
             if !CGRectMakeWithDictionaryRepresentation(bounds_ref as CFDictionaryRef, &mut rect) { continue; }
-            let (w, h) = (rect.size.width, rect.size.height);
-            if w < 80.0 || h < 50.0 { continue; }
-            let (x, y) = (rect.origin.x, rect.origin.y);
-            if point.0 < x || point.0 >= x + w || point.1 < y || point.1 >= y + h { continue; }
+            let bounds = [rect.origin.x, rect.origin.y, rect.size.width, rect.size.height];
+            if !rules::cg_target_eligible(own_pid(), pid, layer, alpha, bounds, point) { continue; }
             let owner = CFDictionaryGetValue(dict, kCGWindowOwnerName as *const c_void);
             let owner = cf_to_string(owner).unwrap_or_else(|| tr(lang, Key::Window).into());
-            return Some(CgWindow { pid, bounds: [x, y, w, h], owner });
+            return Some(CgWindow { pid, bounds, owner });
         }
     }
     None
@@ -318,16 +307,17 @@ pub fn window_bounds_of_owner(owner: &str) -> Vec<[f64; 4]> {
             let dict = CFArrayGetValueAtIndex(array, i) as CFDictionaryRef;
             if dict.is_null() { continue; }
             let Some(pid) = dict_i32(dict, kCGWindowOwnerPID) else { continue };
-            if pid == own_pid() || dict_i32(dict, kCGWindowLayer).unwrap_or(0) != 0 { continue; }
-            if dict_f64(dict, kCGWindowAlpha).unwrap_or(1.0) < 0.05 { continue; }
+            let layer = dict_i32(dict, kCGWindowLayer).unwrap_or(0);
+            let alpha = dict_f64(dict, kCGWindowAlpha).unwrap_or(1.0);
             let owner_ref = CFDictionaryGetValue(dict, kCGWindowOwnerName as *const c_void);
-            if cf_to_string(owner_ref).as_deref() != Some(owner) { continue; }
+            let owner_text = cf_to_string(owner_ref);
             let bounds_ref = CFDictionaryGetValue(dict, kCGWindowBounds as *const c_void);
             if bounds_ref.is_null() { continue; }
             let mut rect = CGRect::default();
             if !CGRectMakeWithDictionaryRepresentation(bounds_ref as CFDictionaryRef, &mut rect) { continue; }
-            if rect.size.width < 40.0 || rect.size.height < 40.0 { continue; }
-            out.push([rect.origin.x, rect.origin.y, rect.size.width, rect.size.height]);
+            let bounds = [rect.origin.x, rect.origin.y, rect.size.width, rect.size.height];
+            if !rules::owner_window_eligible(own_pid(), pid, layer, alpha, bounds, owner_text.as_deref(), owner) { continue; }
+            out.push(bounds);
         }
     }
     out
@@ -360,20 +350,6 @@ fn ax_frame(win: AXUIElementRef) -> Option<[f64; 4]> {
     Some([x, y, w, h])
 }
 
-fn ax_error_text(code: i32, lang: Lang) -> String {
-    match code {
-        0 => "OK".into(),
-        AX_ERR_API_DISABLED => tr(lang, Key::NativeAxDisabled).into(),
-        -25212 => tr(lang, Key::NativeWindowGone).into(),
-        -25204 => tr(lang, Key::NativeAppNotResponding).into(),
-        -25205 => tr(lang, Key::NativeUnsupportedAttr).into(),
-        -25201 => tr(lang, Key::NativeAxCallFailed).into(),
-        -25202 => tr(lang, Key::NativeInvalidArg).into(),
-        -25214 => tr(lang, Key::NativeAxTimeout).into(),
-        other => tf(lang, Key::NativeAxError, &[&other.to_string()]),
-    }
-}
-
 /// 在目标 App 的 AX 窗口列表里找出与 CG 窗口边界最接近的窗口（+1 持有）。
 fn ax_find_window(pid: i32, bounds_hint: [f64; 4], lang: Lang) -> Result<Cf, String> {
     // SAFETY: AXUIElementCreateApplication 返回 +1 的 AXUIElement，由 Cf 释放；
@@ -396,8 +372,7 @@ fn ax_find_window(pid: i32, bounds_hint: [f64; 4], lang: Lang) -> Result<Cf, Str
                     let win = CFArrayGetValueAtIndex(array, i);
                     if win.is_null() { continue; }
                     let Some(f) = ax_frame(win) else { continue };
-                    let score = (f[0] - bounds_hint[0]).abs() + (f[1] - bounds_hint[1]).abs()
-                        + (f[2] - bounds_hint[2]).abs() + (f[3] - bounds_hint[3]).abs();
+                    let score = rules::frame_score(f, bounds_hint);
                     if best.is_none_or(|(s, _)| score < s) {
                         CFRetain(win);
                         if let Some((_, old)) = best.replace((score, win)) { CFRelease(old); }
@@ -413,7 +388,7 @@ fn ax_find_window(pid: i32, bounds_hint: [f64; 4], lang: Lang) -> Result<Cf, Str
     }
     match ax_copy(app.0, "AXFocusedWindow") {
         Ok(win) => Ok(win),
-        Err(err) => Err(tf(lang, Key::NativeWindowRead, &[&ax_error_text(if err != 0 { err } else { last_err }, lang)])),
+        Err(err) => Err(tf(lang, Key::NativeWindowRead, &[&rules::ax_error_text(if err != 0 { err } else { last_err }, lang)])),
     }
 }
 
@@ -470,10 +445,6 @@ fn ax_is_fullscreen(win: AXUIElementRef) -> bool {
     unsafe { CFGetTypeID(fs.0) == CFBooleanGetTypeID() && CFBooleanGetValue(fs.0) }
 }
 
-fn frame_offset(a: [f64; 4], b: [f64; 4]) -> f64 {
-    (a[0] - b[0]).abs().max((a[1] - b[1]).abs()).max((a[2] - b[2]).abs()).max((a[3] - b[3]).abs())
-}
-
 /// 把窗口移到目标 frame：先退出全屏（若有），再按 尺寸→位置→尺寸 设置，
 /// 这样无论窗口原来比目标大还是小，都能避开 macOS 的屏幕边界约束。
 fn ax_apply_frame(win: AXUIElementRef, target: [f64; 4], lang: Lang) -> Result<[f64; 4], String> {
@@ -481,33 +452,28 @@ fn ax_apply_frame(win: AXUIElementRef, target: [f64; 4], lang: Lang) -> Result<[
         // SAFETY: kCFBooleanFalse 是 CoreFoundation 全局常量。
         let err = ax_set(win, "AXFullScreen", unsafe { kCFBooleanFalse });
         if err != 0 {
-            return Err(tf(lang, Key::NativeExitFullscreen, &[&ax_error_text(err, lang)]));
+            return Err(tf(lang, Key::NativeExitFullscreen, &[&rules::ax_error_text(err, lang)]));
         }
         std::thread::sleep(Duration::from_millis(320));
     }
     let [x, y, w, h] = target;
     let first = ax_set_size(win, w, h);
-    if first == AX_ERR_API_DISABLED { return Err(ax_error_text(first, lang)); }
+    if first == AX_ERR_API_DISABLED { return Err(rules::ax_error_text(first, lang)); }
     let _ = ax_set_point(win, x, y);
     let _ = ax_set_size(win, w, h);
     let mut actual = ax_frame(win).unwrap_or(target);
-    if frame_offset(actual, target) > 2.0 {
+    if rules::needs_retry(actual, target) {
         // 有些 App 第一次设置尺寸会被旧位置限制，再来一轮 位置→尺寸。
         let e = ax_set_point(win, x, y);
-        if e == AX_ERR_API_DISABLED { return Err(ax_error_text(e, lang)); }
+        if e == AX_ERR_API_DISABLED { return Err(rules::ax_error_text(e, lang)); }
         let e = ax_set_size(win, w, h);
-        if e == AX_ERR_API_DISABLED { return Err(ax_error_text(e, lang)); }
+        if e == AX_ERR_API_DISABLED { return Err(rules::ax_error_text(e, lang)); }
         if let Some(f) = ax_frame(win) { actual = f; }
     }
     Ok(actual)
 }
 
 // ----- 纯修饰键的按住式全局快捷键（⌃⌥，不需要辅助功能/输入监控权限） -----
-
-const MOD_SHIFT: u64 = 1 << 17;
-const MOD_CONTROL: u64 = 1 << 18;
-const MOD_OPTION: u64 = 1 << 19;
-const MOD_COMMAND: u64 = 1 << 20;
 
 thread_local! {
     /// 监听 token 必须活到进程结束，否则 AppKit 会把监听一起移除。
@@ -516,19 +482,13 @@ thread_local! {
     static MODIFIER_HOLD_ACTIVE: Cell<bool> = const { Cell::new(false) };
 }
 
-fn flags_for(flags: u64, combo: &ModifierCombo) -> bool {
-    combo.matches(flags & MOD_CONTROL != 0, flags & MOD_OPTION != 0, flags & MOD_SHIFT != 0, flags & MOD_COMMAND != 0)
-}
-
 fn dispatch_modifier_flags(combo: &ModifierCombo, callback: &Arc<dyn Fn(bool) + Send + Sync + 'static>, flags: u64) {
-    let down = flags_for(flags, combo);
-    let changed = MODIFIER_HOLD_ACTIVE.with(|active| {
-        let prev = active.get();
-        if prev == down { false } else { active.set(down); true }
-    });
-    if !changed { return; }
+    let down = rules::flags_for(flags, combo);
+    let prev = MODIFIER_HOLD_ACTIVE.with(|active| active.get());
+    let Some(next) = rules::modifier_transition(prev, down) else { return };
+    MODIFIER_HOLD_ACTIVE.with(|active| active.set(next));
     // 回调里即使 panic 也不能穿过 Objective-C 边界。
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| callback(down)));
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| callback(next)));
 }
 
 /// 安装「只按住修饰键」的全局快捷键，例如同时按住 ⌃⌥（不需要按 S）。
@@ -537,7 +497,7 @@ fn dispatch_modifier_flags(combo: &ModifierCombo, callback: &Arc<dyn Fn(bool) + 
 pub fn install_modifier_hold(combo: ModifierCombo, callback: Arc<dyn Fn(bool) + Send + Sync + 'static>) {
     // 安装时如果组合键已经按着，就把它视为已激活，避免漏掉一次 press 后又重复触发。
     let now = NSEvent::modifierFlags_class().0 as u64;
-    MODIFIER_HOLD_ACTIVE.with(|active| active.set(flags_for(now, &combo)));
+    MODIFIER_HOLD_ACTIVE.with(|active| active.set(rules::flags_for(now, &combo)));
     let mask = NSEventMask::FlagsChanged;
 
     let combo_global = combo;
@@ -565,14 +525,6 @@ pub fn install_modifier_hold(combo: ModifierCombo, callback: Arc<dyn Fn(bool) + 
             if let Some(token) = local { monitors.push(token); }
         });
     }
-}
-
-/// 指针下需要被吸附的窗口（按下快捷键的瞬间记下，或拖动结束的瞬间查找）。
-#[derive(Clone, Debug)]
-pub struct TargetWindow {
-    pub pid: i32,
-    pub bounds: [f64; 4],
-    pub owner: String,
 }
 
 /// 查找指针下的目标窗口：优先 CGWindowList（不会撞到自己的叠加层），拿不到再用 AX 命中测试兜底。
