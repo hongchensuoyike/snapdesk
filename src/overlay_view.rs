@@ -48,7 +48,7 @@ pub fn overlay_view(s: &OverlayUiState, _cx: &mut Cx<OverlayUiState>) -> El {
     let p = Palette::dark();
     let [wx, wy, ww, wh] = v.work;
 
-    let scrim_alpha = if v.armed { 0.03 } else { 0.44 };
+    let scrim_alpha = if v.armed { 0.12 } else { 0.44 };
     let scrim = el().key("scrim").absolute(wx, wy).size(ww, wh).fill(alpha(p.overlay_scrim, scrim_alpha));
 
     let mut children: Vec<El> = Vec::with_capacity(v.zones.len() + 4);
@@ -71,7 +71,7 @@ fn number_chip(n: usize, hovered: bool, armed: bool, p: &Palette, size: f32) -> 
     let (fill, color) = if hovered {
         (white(0.96), p.on_accent)
     } else if armed {
-        (white(0.04), white(0.28))
+        (white(0.10), white(0.55))
     } else {
         (white(0.12), white(0.92))
     };
@@ -88,7 +88,7 @@ fn zone_card(v: &OverlayView, index: usize, zone: Zone, p: &Palette) -> El {
     let hovered = !v.armed && v.hovered == Some(index);
     let radius = if hovered { 20.0 } else if v.armed { 12.0 } else { 14.0 };
     let (fill, border, border_w) = if v.armed {
-        (Color { r: 0.075, g: 0.105, b: 0.165, a: 0.06 }, white(0.12), 1.0)
+        (Color { r: 0.075, g: 0.105, b: 0.165, a: 0.20 }, white(0.30), 1.25)
     } else if hovered {
         (Color { r: 0.09, g: 0.36, b: 0.84, a: 0.88 }, rgb(170, 218, 255), 3.0)
     } else {
@@ -106,8 +106,8 @@ fn zone_card(v: &OverlayView, index: usize, zone: Zone, p: &Palette) -> El {
     if small {
         return card.child(el().absolute(0.0, 0.0).size(w, h).center().child(number_chip(index + 1, hovered, v.armed, p, 26.0)));
     }
-    let text_color = if v.armed { white(0.28) } else if hovered { white(1.0) } else { white(0.94) };
-    let dim = if v.armed { white(0.18) } else if hovered { white(0.92) } else { white(0.66) };
+    let text_color = if v.armed { white(0.62) } else if hovered { white(1.0) } else { white(0.94) };
+    let dim = if v.armed { white(0.44) } else if hovered { white(0.92) } else { white(0.66) };
     let pad_x = if compact { 14.0 } else { 20.0 };
     let pad_y = if compact { 12.0 } else { 18.0 };
     let chip = if compact { 24.0 } else { 28.0 };
@@ -125,7 +125,7 @@ fn zone_card(v: &OverlayView, index: usize, zone: Zone, p: &Palette) -> El {
     }
     if !compact {
         let action = tr(v.lang, if hovered { Key::OverlayReleaseHere } else { Key::OverlayDragHere });
-        let action_color = if v.armed { white(0.16) } else if hovered { white(0.96) } else { white(0.55) };
+        let action_color = if v.armed { white(0.38) } else if hovered { white(0.96) } else { white(0.55) };
         body = body.child(text(action).font(font(13.0, 600.0)).color(action_color));
     }
     card.child(body)
@@ -137,17 +137,17 @@ fn hint_bar(v: &OverlayView, p: &Palette) -> El {
     let a = v.armed;
     let dot = if v.warning.is_some() { p.amber } else { p.accent };
     let mut pill = row().h(44.0).px(18.0).radius(22.0).center_y().gap(10.0)
-        .fill(Color { r: 0.035, g: 0.05, b: 0.08, a: if a { 0.32 } else { 0.92 } })
-        .border(1.0, white(if a { 0.06 } else { 0.14 }))
-        .child(el().size(8.0, 8.0).radius(4.0).fill(alpha(dot, if a { 0.40 } else { 1.0 })))
-        .child(text(&v.layout_name).font(font(14.0, 700.0)).color(white(if a { 0.42 } else { 0.96 })))
-        .child(el().w(1.0).h(16.0).fill(white(if a { 0.06 } else { 0.18 })))
-        .child(text(&v.hint).font(font(13.0, 500.0)).color(white(if a { 0.30 } else { 0.82 })));
+        .fill(Color { r: 0.035, g: 0.05, b: 0.08, a: if a { 0.64 } else { 0.92 } })
+        .border(1.0, white(if a { 0.12 } else { 0.14 }))
+        .child(el().size(8.0, 8.0).radius(4.0).fill(alpha(dot, if a { 0.78 } else { 1.0 })))
+        .child(text(&v.layout_name).font(font(14.0, 700.0)).color(white(if a { 0.80 } else { 0.96 })))
+        .child(el().w(1.0).h(16.0).fill(white(if a { 0.14 } else { 0.18 })))
+        .child(text(&v.hint).font(font(13.0, 500.0)).color(white(if a { 0.64 } else { 0.82 })));
     if !v.hotkey.is_empty() {
         pill = pill.child(el().grow(1.0)).child(
-            row().h(26.0).px(9.0).radius(7.0).center().fill(white(if a { 0.04 } else { 0.10 }))
-                .border(1.0, white(if a { 0.06 } else { 0.18 }))
-                .child(text(hotkey_label(&v.hotkey)).font(font(12.5, 700.0)).color(white(if a { 0.34 } else { 0.96 }))),
+            row().h(26.0).px(9.0).radius(7.0).center().fill(white(if a { 0.08 } else { 0.10 }))
+                .border(1.0, white(if a { 0.12 } else { 0.18 }))
+                .child(text(hotkey_label(&v.hotkey)).font(font(12.5, 700.0)).color(white(if a { 0.70 } else { 0.96 }))),
         );
     }
     el().key("hint-bar").absolute(wx, wy + 16.0).size(ww, 48.0).center().child(pill)

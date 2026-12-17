@@ -65,11 +65,11 @@ pub fn editor_overlay_view(s: &EditorUiState, _cx: &mut Cx<EditorUiState>) -> El
     let mut canvas_children: Vec<El> = Vec::with_capacity(v.zones.len() + 10);
     canvas_children.push(
         el().key("editor-scrim").absolute(wx, wy).size(ww, wh)
-            .fill(Color { r: 0.025, g: 0.04, b: 0.07, a: 0.24 }),
+            .fill(Color { r: 0.025, g: 0.04, b: 0.07, a: 0.46 }),
     );
     canvas_children.push(
         el().key("editor-work-border").absolute(wx, wy).size(ww, wh)
-            .border(1.5, alpha(p.accent, 0.45)).radius(10.0),
+            .border(1.5, alpha(p.accent, 0.62)).radius(10.0),
     );
     for (i, z) in v.zones.iter().enumerate() {
         canvas_children.push(edit_zone(i, *z, v.marquee_zones.contains(&i), v.work));
@@ -99,11 +99,11 @@ fn edit_zone(index: usize, z: Zone, selected: bool, work: [f32; 4]) -> El {
     let pad = 2.5;
     let (x, y, w, h) = (tx + pad, ty + pad, (tw - pad * 2.0).max(4.0), (th - pad * 2.0).max(4.0));
     let fill = if selected {
-        Color { r: 0.20, g: 0.50, b: 0.95, a: 0.34 }
+        Color { r: 0.20, g: 0.50, b: 0.95, a: 0.46 }
     } else {
-        Color { r: 0.16, g: 0.38, b: 0.78, a: 0.13 }
+        Color { r: 0.16, g: 0.38, b: 0.78, a: 0.22 }
     };
-    let border = if selected { rgb(200, 232, 255) } else { white(0.62) };
+    let border = if selected { rgb(200, 232, 255) } else { white(0.72) };
     let border_w = if selected { 2.5 } else { 1.5 };
     let card = el().key(format!("edit-zone-{index}")).absolute(x, y).size(w, h)
         .radius(10.0).fill(fill).border(border_w, border).clip_rounded(10.0);
