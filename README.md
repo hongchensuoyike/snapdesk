@@ -2,6 +2,8 @@
 
 参照 Windows 系统分屏做的 macOS 自定义分屏工具，用 Rust + Rune 编写，操作方式与 Windows 分屏基本一致。
 
+![SnapDesk 界面](assets/screenshot.png)
+
 ## 功能
 
 - 拖动窗口时按住 `⌃⌥`，出现分屏区域，拖入后松开即可吸附
