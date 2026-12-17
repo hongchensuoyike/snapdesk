@@ -6,10 +6,6 @@ use crate::i18n::{Key, Lang, tf, tr};
 
 /// 一个区域允许的最小宽/高（占工作区比例）。
 pub const MIN_ZONE: f32 = 0.05;
-/// 拖动或缩放区域时的磁吸阈值（占工作区比例），约 8 pt / 700 pt。
-pub const SNAP_TOL: f32 = 0.012;
-/// 拆分区域时允许的最小边长（一半不能小于它）。
-const MIN_SPLIT: f32 = 0.04;
 
 /// 默认快捷键：同时按住 Control 和 Option（纯修饰键，不用再按字母键）。
 pub const DEFAULT_HOTKEY: &str = "ctrl+alt";
@@ -82,94 +78,6 @@ impl Layout {
         Self { id: id.into(), name: name.into(), zones }
     }
 
-    /// 把 zones[idx] 一分为二；返回新产生的第二个区域下标（紧跟原区域之后）。
-    pub fn split_zone(&mut self, idx: usize, axis: Axis) -> Option<usize> {
-        let z = *self.zones.get(idx)?;
-        let (a, b) = match axis {
-            Axis::Vertical if z.w / 2.0 >= MIN_SPLIT => {
-                let half = round4(z.w / 2.0);
-                (Zone { w: half, ..z }, Zone { x: round4(z.x + half), w: round4(z.w - half), ..z })
-            }
-            Axis::Horizontal if z.h / 2.0 >= MIN_SPLIT => {
-                let half = round4(z.h / 2.0);
-                (Zone { h: half, ..z }, Zone { y: round4(z.y + half), h: round4(z.h - half), ..z })
-            }
-            _ => return None,
-        };
-        self.zones[idx] = a.sanitize();
-        self.zones.insert(idx + 1, b.sanitize());
-        Some(idx + 1)
-    }
-
-    /// 删除一个区域；至少保留一个区域。
-    pub fn remove_zone(&mut self, idx: usize) -> bool {
-        if self.zones.len() <= 1 || idx >= self.zones.len() { return false; }
-        self.zones.remove(idx);
-        true
-    }
-
-    /// 「添加区域」：把面积最大的区域沿较长边对半拆开；返回新区域下标。
-    pub fn add_zone(&mut self) -> Option<usize> {
-        let mut order: Vec<usize> = (0..self.zones.len()).collect();
-        order.sort_by(|&a, &b| self.zones[b].area().total_cmp(&self.zones[a].area()));
-        for idx in order {
-            let z = self.zones[idx];
-            // 归一化坐标里 w 和 h 不可直接比：按常见 16:10 屏幕的物理宽高比判断哪条边长。
-            let axis = if z.w * 16.0 >= z.h * 10.0 { Axis::Vertical } else { Axis::Horizontal };
-            if let Some(new_idx) = self.split_zone(idx, axis) { return Some(new_idx); }
-        }
-        None
-    }
-
-    pub fn guides_x(&self, skip: usize) -> Vec<f32> {
-        let mut g = vec![0.0, 0.5, 1.0];
-        for (i, z) in self.zones.iter().enumerate() {
-            if i == skip { continue; }
-            g.extend([z.x, z.right(), z.x + z.w / 2.0]);
-        }
-        g
-    }
-
-    pub fn guides_y(&self, skip: usize) -> Vec<f32> {
-        let mut g = vec![0.0, 0.5, 1.0];
-        for (i, z) in self.zones.iter().enumerate() {
-            if i == skip { continue; }
-            g.extend([z.y, z.bottom(), z.y + z.h / 2.0]);
-        }
-        g
-    }
-
-    /// 移动区域：限制在工作区内，并磁吸到边界/中线/其他区域边缘。
-    pub fn move_zone(&mut self, idx: usize, nx: f32, ny: f32, snap: bool) -> Option<Zone> {
-        let z = *self.zones.get(idx)?;
-        let (mut x, mut y) = (nx.clamp(0.0, 1.0 - z.w), ny.clamp(0.0, 1.0 - z.h));
-        if snap {
-            let gx = self.guides_x(idx);
-            let gy = self.guides_y(idx);
-            x = snap_axis(x, z.w, &gx, SNAP_TOL).clamp(0.0, 1.0 - z.w);
-            y = snap_axis(y, z.h, &gy, SNAP_TOL).clamp(0.0, 1.0 - z.h);
-        }
-        let nz = Zone { x: round4(x), y: round4(y), w: z.w, h: z.h }.sanitize();
-        self.zones[idx] = nz;
-        Some(nz)
-    }
-
-    /// 从右下角缩放区域（左上角不动），右/下边缘同样磁吸。
-    pub fn resize_zone(&mut self, idx: usize, nw: f32, nh: f32, snap: bool) -> Option<Zone> {
-        let z = *self.zones.get(idx)?;
-        let mut right = z.x + nw.clamp(MIN_ZONE, 1.0 - z.x);
-        let mut bottom = z.y + nh.clamp(MIN_ZONE, 1.0 - z.y);
-        if snap {
-            let gx = self.guides_x(idx);
-            let gy = self.guides_y(idx);
-            right = snap_edge(right, &gx, SNAP_TOL).clamp(z.x + MIN_ZONE, 1.0);
-            bottom = snap_edge(bottom, &gy, SNAP_TOL).clamp(z.y + MIN_ZONE, 1.0);
-        }
-        let nz = Zone { x: z.x, y: z.y, w: round4(right - z.x), h: round4(bottom - z.y) }.sanitize();
-        self.zones[idx] = nz;
-        Some(nz)
-    }
-
     /// 指针落在哪个区域：多个区域重叠时选面积最小的那个（最具体的）。
     pub fn hit_zone(&self, px: f32, py: f32) -> Option<usize> {
         self.zones.iter().enumerate()
@@ -177,28 +85,6 @@ impl Layout {
             .min_by(|(_, a), (_, b)| a.area().total_cmp(&b.area()))
             .map(|(i, _)| i)
     }
-}
-
-fn snap_axis(value: f32, size: f32, guides: &[f32], tol: f32) -> f32 {
-    let mut best = value;
-    let mut best_d = tol;
-    for &g in guides {
-        let d = (value - g).abs();
-        if d < best_d { best_d = d; best = g; }
-        let d = (value + size - g).abs();
-        if d < best_d { best_d = d; best = g - size; }
-    }
-    best
-}
-
-fn snap_edge(edge: f32, guides: &[f32], tol: f32) -> f32 {
-    let mut best = edge;
-    let mut best_d = tol;
-    for &g in guides {
-        let d = (edge - g).abs();
-        if d < best_d { best_d = d; best = g; }
-    }
-    best
 }
 
 fn round4(v: f32) -> f32 { (v * 10000.0).round() / 10000.0 }
@@ -433,73 +319,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn split_vertical_and_horizontal_make_exact_halves() {
-        let mut l = Layout::new("t", "t", vec![zone(0.0, 0.0, 1.0, 1.0)]);
-        assert_eq!(l.split_zone(0, Axis::Vertical), Some(1));
-        assert_eq!(l.zones.len(), 2);
-        assert_eq!(l.zones[0], zone(0.0, 0.0, 0.5, 1.0));
-        assert_eq!(l.zones[1], zone(0.5, 0.0, 0.5, 1.0));
-        assert_eq!(l.split_zone(0, Axis::Horizontal), Some(1));
-        assert_eq!(l.zones[1], zone(0.0, 0.5, 0.5, 0.5));
-        assert_eq!(l.zones[2], zone(0.5, 0.0, 0.5, 1.0));
-        let mut tiny = Layout::new("t", "t", vec![zone(0.0, 0.0, 0.07, 1.0)]);
-        assert_eq!(tiny.split_zone(0, Axis::Vertical), None);
-        assert_eq!(tiny.zones.len(), 1);
-    }
-
-    #[test]
-    fn add_zone_splits_the_largest_zone_along_its_long_side() {
-        let mut l = Layout::new("t", "t", vec![zone(0.0, 0.0, 0.25, 1.0), zone(0.25, 0.0, 0.75, 1.0)]);
-        let new = l.add_zone().unwrap();
-        assert_eq!(new, 2);
-        assert_eq!(l.zones[1], zone(0.25, 0.0, 0.375, 1.0));
-        assert_eq!(l.zones[2], zone(0.625, 0.0, 0.375, 1.0));
-        let mut tall = Layout::new("t", "t", vec![zone(0.0, 0.0, 0.3, 1.0)]);
-        assert_eq!(tall.add_zone(), Some(1));
-        assert_eq!(tall.zones[0], zone(0.0, 0.0, 0.3, 0.5));
-        assert_eq!(tall.zones[1], zone(0.0, 0.5, 0.3, 0.5));
-    }
-
-    #[test]
-    fn remove_keeps_at_least_one_zone() {
-        let mut l = Layout::new("t", "t", vec![zone(0.0, 0.0, 0.5, 1.0), zone(0.5, 0.0, 0.5, 1.0)]);
-        assert!(l.remove_zone(0));
-        assert_eq!(l.zones, vec![zone(0.5, 0.0, 0.5, 1.0)]);
-        assert!(!l.remove_zone(0));
-        assert_eq!(l.zones.len(), 1);
-    }
-
-    #[test]
-    fn move_clamps_to_work_area_and_snaps_to_guides() {
-        let mut l = Layout::new("t", "t", vec![zone(0.0, 0.0, 0.4, 1.0)]);
-        let moved = l.move_zone(0, 0.592, 0.0, true).unwrap();
-        assert!((moved.x - 0.6).abs() < 0.0001, "x snapped to right edge: {moved:?}");
-        let clamped = l.move_zone(0, 0.95, 0.0, false).unwrap();
-        assert!((clamped.x - 0.6).abs() < 0.0001);
-        let left = l.move_zone(0, 0.008, 0.0, true).unwrap();
-        assert_eq!(left.x, 0.0);
-    }
-
-    #[test]
-    fn move_snaps_to_another_zones_edge() {
-        let mut l = Layout::new("t", "t", vec![zone(0.0, 0.0, 0.3, 1.0), zone(0.5, 0.0, 0.2, 1.0)]);
-        let moved = l.move_zone(1, 0.307, 0.0, true).unwrap();
-        assert!((moved.x - 0.3).abs() < 0.0001, "snapped to neighbour edge: {moved:?}");
-    }
-
-    #[test]
-    fn resize_respects_min_size_and_clamps_inside_work_area() {
-        let mut l = Layout::new("t", "t", vec![zone(0.6, 0.0, 0.4, 1.0)]);
-        let small = l.resize_zone(0, 0.01, 0.01, false).unwrap();
-        assert_eq!(small.w, MIN_ZONE);
-        assert!((small.right() - 0.65).abs() < 0.0001);
-        let big = l.resize_zone(0, 0.9, 0.9, false).unwrap();
-        assert!((big.right() - 1.0).abs() < 0.0001, "clamped to right edge");
-        let snapped = l.resize_zone(0, 0.392, 0.5, true).unwrap();
-        assert!((snapped.right() - 1.0).abs() < 0.0001, "right edge snaps: {snapped:?}");
     }
 
     #[test]

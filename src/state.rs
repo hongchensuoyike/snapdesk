@@ -10,10 +10,12 @@ use crate::engine::{BeginOutcome, Engine, ResultInfo};
 use crate::i18n::{ALL_LANGS, Key, Lang, tf, tr};
 use crate::model::{Config, Zone, display_name};
 use crate::native;
-use crate::store;
+use crate::store::ConfigStore;
 
 pub struct State {
     pub engine: Arc<Engine>,
+    /// 共享的配置所有者；主窗口的副本 `config` 只是它的视图快照。
+    pub store: Arc<ConfigStore>,
     pub config: Config,
     /// 当前界面语言（由 config.language 解析，切换语言后立即生效）。
     pub lang: Lang,
@@ -25,25 +27,26 @@ pub struct State {
     pub status: ResultInfo,
     /// 最近一次同步到的桌面编辑器结果序号。
     pub edit_seq: u64,
-    /// 最近一次同步到的 Engine 配置序号（系统栏修改策略后会变化）。
+    /// 最近一次同步到的 ConfigStore 配置序号（系统栏或桌面编辑器修改后会变化）。
     pub config_seq: u64,
     pub scene: &'static str,
 }
 
 impl State {
     pub fn new(engine: Arc<Engine>, headless: bool) -> Self {
-        // 无窗口快照用内置默认配置，保证画面稳定可复现；真实运行读取用户配置。
-        let config = if headless { Config::default() } else { store::load() };
+        // 配置来自共享的 ConfigStore：无窗口模式的 store 本身是内存默认值（画面可复现），
+        // 真实运行是 main 已从磁盘加载好的配置。
+        let store = engine.store();
+        let config = store.snapshot();
         let lang = config.lang();
         let mut name_edit = TextEdit::default();
         name_edit.replace_text(display_name(config.active_layout(), lang));
         let trusted = if headless { true } else { native::is_trusted() };
         let status = engine.result();
         let edit_seq = engine.edit_outcome().seq;
-        engine.set_config(&config);
-        let config_seq = engine.config_seq();
+        let config_seq = store.seq();
         Self {
-            engine, config, lang, name_edit, permission_trusted: trusted,
+            engine, store, config, lang, name_edit, permission_trusted: trusted,
             notice: None, headless, status, edit_seq, config_seq, scene: "default",
         }
     }
@@ -104,14 +107,22 @@ impl State {
         self.persist();
     }
 
+    /// 把当前内存副本提交给共享 ConfigStore：先成功落盘再提交；失败时回滚界面状态并提示。
     pub fn persist(&mut self) {
-        self.engine.set_config(&self.config);
-        self.config_seq = self.engine.config_seq();
-        if self.headless { return; }
-        match store::save(&self.config) {
-            Ok(()) => self.notice = None,
+        let candidate = self.config.clone();
+        match self.store.update(move |cfg| *cfg = candidate) {
+            Ok(cfg) => {
+                self.config = cfg;
+                self.config_seq = self.store.seq();
+                if !self.headless { self.notice = None; }
+            }
             Err(err) => {
                 eprintln!("snapdesk: {err}");
+                self.config = self.store.snapshot();
+                self.config_seq = self.store.seq();
+                self.lang = self.config.lang();
+                let name = display_name(self.config.active_layout(), self.lang);
+                self.name_edit.replace_text(name);
                 self.notice = Some(err);
             }
         }
@@ -224,31 +235,23 @@ impl State {
 pub fn main_poll(s: &mut State, _t: f64, tx: &mut Tx) -> bool {
     if s.headless { return false; }
     let mut changed = false;
+    // 桌面编辑器确认的结果：配置本身已经由 edit_confirm 写进 ConfigStore，这里只更新提示。
     let outcome = s.engine.edit_outcome();
     if outcome.seq != s.edit_seq {
         s.edit_seq = outcome.seq;
-        if let Some(layout) = outcome.committed {
-            let id = layout.id.clone();
-            if let Some(slot) = s.config.layouts.iter_mut().find(|l| l.id == id) {
-                *slot = layout;
-            } else {
-                s.config.layouts.push(layout);
-                s.config.active = id;
-            }
-            let name = display_name(s.config.active_layout(), s.lang);
-            s.name_edit.replace_text(name);
-            s.engine.set_config(&s.config);
-            s.config_seq = s.engine.config_seq();
+        if let Some(err) = outcome.error {
+            s.notice = Some(err);
+            changed = true;
+        } else if outcome.committed.is_some() {
             s.notice = None;
             changed = true;
         }
-        if let Some(err) = outcome.error { s.notice = Some(err); changed = true; }
     }
-    // 系统栏菜单直接改了配置（切换策略、开关、开机自启）时，把 Engine 里的最新配置同步回主窗口。
-    let seq = s.engine.config_seq();
+    // 系统栏或桌面编辑器改了配置时，把 ConfigStore 的最新快照同步回主窗口视图。
+    let seq = s.store.seq();
     if seq != s.config_seq {
         s.config_seq = seq;
-        s.config = s.engine.config();
+        s.config = s.store.snapshot();
         s.lang = s.config.lang();
         let name = display_name(s.config.active_layout(), s.lang);
         s.name_edit.replace_text(name);

@@ -1,24 +1,68 @@
 //! 顶部系统栏（macOS 菜单栏）图标与下拉菜单，以及开机自启（SMAppService）同步。
 //!
-//! 菜单里列出当前配置的所有分屏策略，勾选当前使用的一套；选择后直接写盘并同步给 Engine，
-//! 主窗口的 main_poll 会通过 Engine::config_seq 发现外部变更并刷新界面。菜单在点击展开前
-//! （MenuOpened）和每次 Engine::set_config 时重建，保证主窗口 / 桌面编辑器 / 系统栏三处状态一致。
+//! 菜单里列出当前配置的所有分屏策略，勾选当前使用的一套。配置修改统一走共享的 ConfigStore，
+//! TrayController 订阅它的变更回调来重建菜单，主窗口 poll 通过 ConfigStore::seq 发现外部修改。
+//! 后台线程（开机自启同步）只记录登录项状态，不直接操作 AppKit；菜单在下次展开前刷新。
 
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use rune::login_item::{self, LoginItemOptions, LoginItemStatus};
 use rune::{AppHandle, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, WindowHandle};
 
-use crate::engine::{Engine, LoginState};
+use crate::engine::Engine;
 use crate::i18n::{Key, tr};
 use crate::model::{Config, display_name};
 use crate::state::State;
-use crate::store;
+use crate::store::ConfigStore;
 
 /// 与 App bundle id 保持一致，开机自启（SMAppService）和单实例都用它。
 pub const APP_ID: &str = "com.xduncle.snapdesk";
 const TRAY_ID: &str = "com.xduncle.snapdesk.tray";
 const LAYOUT_PREFIX: &str = "layout:";
+
+/// 开机自启在系统里的当前状态（供系统栏菜单勾选/提示）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoginState {
+    Unknown,
+    Enabled,
+    Disabled,
+    NeedsApproval,
+    Unavailable,
+}
+
+impl LoginState {
+    pub fn from_status(status: LoginItemStatus) -> Self {
+        match status {
+            LoginItemStatus::Enabled => Self::Enabled,
+            LoginItemStatus::Disabled => Self::Disabled,
+            LoginItemStatus::RequiresApproval => Self::NeedsApproval,
+            LoginItemStatus::NotFound | LoginItemStatus::Unsupported => Self::Unavailable,
+        }
+    }
+
+    pub fn is_on(self) -> bool { matches!(self, Self::Enabled | Self::NeedsApproval) }
+
+    fn code(self) -> u8 {
+        match self {
+            Self::Unknown => 0,
+            Self::Enabled => 1,
+            Self::Disabled => 2,
+            Self::NeedsApproval => 3,
+            Self::Unavailable => 4,
+        }
+    }
+
+    fn from_code(code: u8) -> Self {
+        match code {
+            1 => Self::Enabled,
+            2 => Self::Disabled,
+            3 => Self::NeedsApproval,
+            4 => Self::Unavailable,
+            _ => Self::Unknown,
+        }
+    }
+}
 
 pub fn login_options() -> LoginItemOptions {
     LoginItemOptions::new().app_id(APP_ID).display_name("SnapDesk")
@@ -99,27 +143,74 @@ fn in_glyph(u: f64, v: f64) -> bool {
 /// 主窗口句柄的共享槽：主窗口创建后由 on_created 写入，系统栏用它把主窗口带回当前 Space。
 pub type MainWindowSlot = Arc<Mutex<Option<WindowHandle>>>;
 
-/// 在真实运行（非无窗口）时安装系统栏图标。必须在主线程调用。
-pub fn install(app: AppHandle<State>, engine: &Arc<Engine>, main_window: MainWindowSlot) {
-    let tooltip = tr(engine.config().lang(), Key::TrayTooltip);
+/// 系统栏控制器：拥有托盘图标与开机自启状态，并订阅 ConfigStore 保持菜单与配置一致。
+pub struct TrayController {
+    tray: OnceLock<Arc<Tray>>,
+    login: AtomicU8,
+    store: Arc<ConfigStore>,
+    engine: Weak<Engine>,
+}
+
+impl TrayController {
+    fn state(&self) -> LoginState { LoginState::from_code(self.login.load(Ordering::SeqCst)) }
+
+    /// 重建系统栏菜单。只能在主线程调用（配置变更回调、MenuOpened、主线程里的菜单操作）。
+    fn refresh_menu(&self) {
+        let Some(tray) = self.tray.get() else { return };
+        let items = menu_items(&self.store.snapshot(), self.state());
+        tray.set_menu(items);
+    }
+
+    /// 主线程上更新登录项状态并立即刷新菜单。
+    fn set_login_on_main(&self, state: LoginState) {
+        self.login.store(state.code(), Ordering::SeqCst);
+        self.refresh_menu();
+    }
+
+    /// 后台线程只记录系统登录项状态，不碰 AppKit；菜单会在下次展开前（MenuOpened）刷新。
+    fn set_login_from_bg(&self, state: LoginState) { self.login.store(state.code(), Ordering::SeqCst); }
+}
+
+/// 在真实运行（非无窗口）时安装系统栏图标，并订阅配置变更。必须在主线程调用。
+pub fn install(
+    app: AppHandle<State>,
+    engine: Arc<Engine>,
+    store: Arc<ConfigStore>,
+    main_window: MainWindowSlot,
+) -> Arc<TrayController> {
+    let controller = Arc::new(TrayController {
+        tray: OnceLock::new(),
+        login: AtomicU8::new(LoginState::Unknown.code()),
+        engine: Arc::downgrade(&engine),
+        store: store.clone(),
+    });
+    let tooltip = tr(store.snapshot().lang(), Key::TrayTooltip);
     let spec = TraySpec::new(TRAY_ID, "SnapDesk", tray_icon())
         .tooltip(tooltip)
         .menu_on_primary_click(true)
-        .menu(menu_items(&engine.config(), engine.login_state()));
-    let weak: Weak<Engine> = Arc::downgrade(engine);
+        .menu(menu_items(&store.snapshot(), controller.state()));
+    let weak = Arc::downgrade(&controller);
     let app_for_cb = app.clone();
+    let main_for_cb = main_window.clone();
     let handler = move |event: TrayEvent| match event {
-        TrayEvent::Menu(id) => on_menu(&app_for_cb, &weak, &main_window, &id),
-        TrayEvent::MenuOpened => {
-            if let Some(engine) = weak.upgrade() { engine.refresh_tray_menu(); }
+        TrayEvent::Menu(id) => {
+            if let Some(ctrl) = weak.upgrade() { on_menu(&app_for_cb, &ctrl, &main_for_cb, &id); }
         }
-        TrayEvent::Activate { token: _ } => open_main(&app_for_cb, &main_window),
+        TrayEvent::MenuOpened => {
+            if let Some(ctrl) = weak.upgrade() { ctrl.refresh_menu(); }
+        }
+        TrayEvent::Activate { token: _ } => open_main(&app_for_cb, &main_for_cb),
         _ => {}
     };
     match Tray::new(spec, handler) {
-        Ok(tray) => engine.attach_tray(Arc::new(tray)),
+        Ok(tray) => {
+            let _ = controller.tray.set(Arc::new(tray));
+            let ctrl = controller.clone();
+            store.subscribe(Arc::new(move || ctrl.refresh_menu()));
+        }
         Err(err) => eprintln!("snapdesk: 系统栏图标不可用：{err}"),
     }
+    controller
 }
 
 /// 打开主窗口：先让仍在其它 Space（例如别的全屏 Space）的已显示窗口搬到当前 Space 并置前，
@@ -133,67 +224,55 @@ fn open_main(app: &AppHandle<State>, main_window: &MainWindowSlot) {
     app.open();
 }
 
-fn on_menu(app: &AppHandle<State>, weak: &Weak<Engine>, main_window: &MainWindowSlot, id: &str) {
-    let Some(engine) = weak.upgrade() else { return };
+fn on_menu(app: &AppHandle<State>, tray: &Arc<TrayController>, main_window: &MainWindowSlot, id: &str) {
     if let Some(layout_id) = id.strip_prefix(LAYOUT_PREFIX) {
-        select_layout(&engine, layout_id);
+        select_layout(tray, layout_id);
         return;
     }
     match id {
-        "enabled" => toggle_enabled(&engine),
-        "edit" => { let cfg = engine.config(); engine.begin_edit(&cfg); }
+        "enabled" => toggle_enabled(tray),
+        "edit" => {
+            if let Some(engine) = tray.engine.upgrade() {
+                let cfg = tray.store.snapshot();
+                engine.begin_edit(&cfg);
+            }
+        }
         "open" => open_main(app, main_window),
-        "login" => toggle_login(&engine),
+        "login" => toggle_login(tray),
         "quit" => app.quit(),
         _ => {}
     }
 }
 
-/// 系统栏里选择了某一套策略：取消当前会话，切换 active，写盘并同步 Engine（会刷新菜单）。
-fn select_layout(engine: &Arc<Engine>, layout_id: &str) {
-    let mut cfg = engine.config();
+/// 系统栏里选择了某一套策略：取消当前会话，切换 active；落盘与菜单刷新由 ConfigStore 统一完成。
+fn select_layout(tray: &TrayController, layout_id: &str) {
+    let cfg = tray.store.snapshot();
     if cfg.active == layout_id || !cfg.layouts.iter().any(|l| l.id == layout_id) { return; }
-    engine.cancel();
-    cfg.active = layout_id.to_string();
-    save_and_sync(engine, &cfg);
-}
-
-fn toggle_enabled(engine: &Arc<Engine>) {
-    let mut cfg = engine.config();
-    cfg.enabled = !cfg.enabled;
-    if !cfg.enabled { engine.cancel(); }
-    save_and_sync(engine, &cfg);
-}
-
-fn save_and_sync(engine: &Arc<Engine>, cfg: &Config) {
-    if let Err(err) = store::save(cfg) { eprintln!("snapdesk: {err}"); }
-    engine.set_config(cfg);
-}
-
-/// 新版 macOS 上，从未注册过的 `SMAppService.mainAppService` 可能返回 `NotFound`；
-/// 只要进程确实在 `.app` 包内运行，就按「未注册」（Disabled）处理，而不是误判成未安装。
-fn normalize_status(status: LoginItemStatus, in_bundle: bool) -> LoginItemStatus {
-    if status == LoginItemStatus::NotFound && in_bundle {
-        LoginItemStatus::Disabled
-    } else {
-        status
+    if let Some(engine) = tray.engine.upgrade() { engine.cancel(); }
+    if let Err(err) = tray.store.update(|c| c.active = layout_id.to_string()) {
+        eprintln!("snapdesk: {err}");
     }
 }
 
-/// 当前可执行文件是否位于 `.app` 包内（`.../Foo.app/Contents/MacOS/foo`）。
-fn running_in_app_bundle() -> bool {
-    std::env::current_exe()
-        .map(|path| path.components().any(|c| c.as_os_str().to_string_lossy().ends_with(".app")))
-        .unwrap_or(false)
+fn toggle_enabled(tray: &TrayController) {
+    let enable = !tray.store.snapshot().enabled;
+    if let Err(err) = tray.store.update(|c| c.enabled = enable) {
+        eprintln!("snapdesk: {err}");
+        return;
+    }
+    if !enable {
+        if let Some(engine) = tray.engine.upgrade() { engine.cancel(); }
+    }
 }
 
 /// 启动时按配置里的「开机自启」偏好同步系统登录项（可能阻塞，放到后台线程）。
-pub fn sync_login_on_startup(engine: Arc<Engine>) {
+/// 只更新登录项状态，不操作托盘菜单（后台线程不碰 AppKit）。
+pub fn sync_login_on_startup(tray: Arc<TrayController>) {
     let options = login_options();
-    let mut status = normalize_status(login_item::status_with(&options), running_in_app_bundle());
-    let want = engine.config().launch_at_login;
+    let mut status = login_item::status_with(&options);
+    let want = tray.store.snapshot().launch_at_login;
     if status == LoginItemStatus::NotFound || !status.is_supported() {
-        engine.set_login_state(LoginState::from_status(status));
+        tray.set_login_from_bg(LoginState::from_status(status));
         return;
     }
     let enabled = matches!(status, LoginItemStatus::Enabled | LoginItemStatus::RequiresApproval);
@@ -214,16 +293,19 @@ pub fn sync_login_on_startup(engine: Arc<Engine>) {
             }
         }
     }
-    engine.set_login_state(LoginState::from_status(status));
+    tray.set_login_from_bg(LoginState::from_status(status));
 }
 
-/// 系统栏里点「开机自启」：切换偏好并异步写系统登录项，完成后刷新勾选状态。
-fn toggle_login(engine: &Arc<Engine>) {
-    let next = !engine.login_state().is_on();
-    let mut cfg = engine.config();
-    cfg.launch_at_login = next;
-    save_and_sync(engine, &cfg);
-    let engine_bg = engine.clone();
+/// 系统栏里点「开机自启」：切换偏好（先落盘），主线程先乐观刷新勾选，再异步写系统登录项；
+/// 后台线程完成后只记录真实状态，菜单在下次展开前刷新。
+fn toggle_login(tray: &Arc<TrayController>) {
+    let next = !tray.state().is_on();
+    if let Err(err) = tray.store.update(|c| c.launch_at_login = next) {
+        eprintln!("snapdesk: {err}");
+        return;
+    }
+    tray.set_login_on_main(if next { LoginState::Enabled } else { LoginState::Disabled });
+    let ctrl = tray.clone();
     std::thread::spawn(move || {
         let options = login_options();
         let status = match login_item::set_enabled_with(next, &options) {
@@ -233,7 +315,7 @@ fn toggle_login(engine: &Arc<Engine>) {
                 login_item::status_with(&options)
             }
         };
-        engine_bg.set_login_state(LoginState::from_status(status));
+        ctrl.set_login_from_bg(LoginState::from_status(status));
     });
 }
 
@@ -303,14 +385,6 @@ mod tests {
         assert!(labels.iter().any(|l| l == "Enable snapping"), "{labels:?}");
         assert!(labels.iter().any(|l| l == "Quit SnapDesk"), "{labels:?}");
         assert!(!labels.iter().any(|l| l.contains("退出")), "{labels:?}");
-    }
-
-    #[test]
-    fn not_found_inside_app_bundle_is_treated_as_unregistered() {
-        assert_eq!(normalize_status(LoginItemStatus::NotFound, true), LoginItemStatus::Disabled);
-        assert_eq!(normalize_status(LoginItemStatus::NotFound, false), LoginItemStatus::NotFound);
-        assert_eq!(normalize_status(LoginItemStatus::Unsupported, true), LoginItemStatus::Unsupported);
-        assert_eq!(normalize_status(LoginItemStatus::Enabled, true), LoginItemStatus::Enabled);
     }
 
     #[test]

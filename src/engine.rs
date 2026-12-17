@@ -4,62 +4,17 @@
 //! 主窗口（或 overlay 的 poll）通过 Engine 的方法推进状态；真正的指针/AX 调用在 native 里，
 //! 这里只做几何与流程编排。
 
-use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use rune::{LoginItemStatus, OverlayHandle, Tray, Tx};
+use rune::{OverlayHandle, Tx};
 
-use crate::edit::EditState;
-use crate::engine_edit::{EditOutcome, EditorSlot};
+use crate::engine_edit::EditorHub;
 use crate::i18n::{Key, Lang, tf, tr};
-use crate::menubar;
 use crate::model::{Config, Layout, Zone, display_name};
 use crate::native::{self, SnapOk, TargetWindow};
 use crate::overlay_view::{OverlayUiState, OverlayView};
-
-/// 开机自启在系统里的当前状态（供系统栏菜单勾选/提示）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LoginState {
-    Unknown,
-    Enabled,
-    Disabled,
-    NeedsApproval,
-    Unavailable,
-}
-
-impl LoginState {
-    pub fn from_status(status: LoginItemStatus) -> Self {
-        match status {
-            LoginItemStatus::Enabled => Self::Enabled,
-            LoginItemStatus::Disabled => Self::Disabled,
-            LoginItemStatus::RequiresApproval => Self::NeedsApproval,
-            LoginItemStatus::NotFound | LoginItemStatus::Unsupported => Self::Unavailable,
-        }
-    }
-
-    pub fn is_on(self) -> bool { matches!(self, Self::Enabled | Self::NeedsApproval) }
-
-    fn code(self) -> u8 {
-        match self {
-            Self::Unknown => 0,
-            Self::Enabled => 1,
-            Self::Disabled => 2,
-            Self::NeedsApproval => 3,
-            Self::Unavailable => 4,
-        }
-    }
-
-    fn from_code(code: u8) -> Self {
-        match code {
-            1 => Self::Enabled,
-            2 => Self::Disabled,
-            3 => Self::NeedsApproval,
-            4 => Self::Unavailable,
-            _ => Self::Unknown,
-        }
-    }
-}
+use crate::store::ConfigStore;
 
 pub const POLL_INTERVAL: Duration = Duration::from_millis(16);
 
@@ -151,76 +106,37 @@ struct SnapRequest {
 pub struct Engine {
     inner: Mutex<Inner>,
     overlays: Mutex<Vec<OverlaySlot>>,
-    /// 最近一次同步过来的配置快照：修饰键监听在快捷键回调里直接用它触发 begin。
-    config: Mutex<Config>,
-    /// 配置每次 set_config 递增，主窗口 poll 用来发现系统栏等外部来源的修改。
-    config_seq: AtomicU64,
-    /// 系统栏图标与菜单（仅真实运行、安装成功后有值）。
-    tray: Mutex<Option<Arc<Tray>>>,
-    /// 开机自启的最近一次系统状态。
-    login: AtomicU8,
-    /// 桌面全屏编辑器：独立的交互式叠加层和草稿会话。
-    pub(crate) editor_overlays: Mutex<Vec<EditorSlot>>,
-    pub(crate) edit: Mutex<Option<EditState>>,
-    pub(crate) edit_outcome: Mutex<EditOutcome>,
+    /// 全应用共享的配置所有者：快捷键回调、叠加层和桌面编辑器都从这里读最新快照。
+    config: Arc<ConfigStore>,
+    /// 桌面全屏编辑器：独立的交互式叠加层、草稿会话和结果回传。
+    pub(crate) editor: EditorHub,
 }
 
+// 锁约定：任意两把锁都不要嵌套持有；需要多份数据时先克隆再释放上一把锁。
 impl Engine {
-    pub fn new() -> Arc<Self> {
+    /// 只用内存里的默认配置（无窗口测试 / 预览）。
+    pub fn new() -> Arc<Self> { Self::with_store(ConfigStore::in_memory(Config::default())) }
+
+    /// 使用共享的 ConfigStore 创建引擎（真实运行由 main 传入已加载磁盘配置的 store）。
+    pub fn with_store(config: Arc<ConfigStore>) -> Arc<Self> {
         Arc::new(Self {
             inner: Mutex::new(Inner { session: Session::Idle, result: ResultInfo::default() }),
             overlays: Mutex::new(Vec::new()),
-            config: Mutex::new(Config::default()),
-            config_seq: AtomicU64::new(0),
-            tray: Mutex::new(None),
-            login: AtomicU8::new(LoginState::Unknown.code()),
-            editor_overlays: Mutex::new(Vec::new()),
-            edit: Mutex::new(None),
-            edit_outcome: Mutex::new(EditOutcome::default()),
+            config,
+            editor: EditorHub::default(),
         })
     }
 
-    /// 主窗口/系统栏每次保存配置时同步一份给 Engine，供快捷键回调读取并刷新系统栏菜单。
-    pub fn set_config(&self, config: &Config) {
-        if let Ok(mut current) = self.config.lock() { *current = config.clone(); }
-        self.config_seq.fetch_add(1, Ordering::SeqCst);
-        self.refresh_tray_menu();
-    }
+    pub fn store(&self) -> Arc<ConfigStore> { self.config.clone() }
 
-    pub fn config(&self) -> Config {
-        self.config.lock().map(|c| c.clone()).unwrap_or_default()
-    }
-
-    pub fn config_seq(&self) -> u64 { self.config_seq.load(Ordering::SeqCst) }
+    pub fn config(&self) -> Config { self.config.snapshot() }
 
     /// 当前配置解析出的界面语言。
-    pub(crate) fn lang(&self) -> Lang {
-        self.config.lock().map(|c| c.lang()).unwrap_or_default()
-    }
-
-    pub fn attach_tray(&self, tray: Arc<Tray>) {
-        if let Ok(mut slot) = self.tray.lock() { *slot = Some(tray); }
-        self.refresh_tray_menu();
-    }
-
-    pub fn refresh_tray_menu(&self) {
-        let Some(tray) = self.tray.lock().ok().and_then(|slot| slot.clone()) else { return };
-        let items = menubar::menu_items(&self.config(), self.login_state());
-        tray.set_menu(items);
-    }
-
-    pub fn login_state(&self) -> LoginState {
-        LoginState::from_code(self.login.load(Ordering::SeqCst))
-    }
-
-    pub fn set_login_state(&self, state: LoginState) {
-        self.login.store(state.code(), Ordering::SeqCst);
-        self.refresh_tray_menu();
-    }
+    pub(crate) fn lang(&self) -> Lang { self.config.lang() }
 
     /// 全局快捷键按下（纯修饰键监听或 Rune 快捷键回调的共同入口）。
     pub fn shortcut_pressed(self: &Arc<Self>) {
-        let config = self.config.lock().map(|c| c.clone()).unwrap_or_default();
+        let config = self.config.snapshot();
         let _ = self.begin(&config);
     }
 
@@ -291,9 +207,9 @@ impl Engine {
     }
 
     fn snapshot(&self, index: usize) -> OverlayView {
+        let Some(info) = self.info(index) else { return OverlayView::default() };
         let Ok(inner) = self.inner.lock() else { return OverlayView::default() };
         let Session::Active(a) = &inner.session else { return OverlayView::default() };
-        let Some(info) = self.info(index) else { return OverlayView::default() };
         let chrome = a.display == index;
         let (hovered, hint_key) = match &a.mode {
             Mode::Drag => (chrome.then_some(a.hovered).flatten(), chrome.then_some(Key::OverlayHintDrag)),

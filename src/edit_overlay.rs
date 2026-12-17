@@ -275,7 +275,7 @@ mod tests {
         step(&mut rt);
         rt.pointer_up(240.0, 300.0);
         step(&mut rt);
-        let edit = engine.edit.lock().unwrap();
+        let edit = engine.editor.state.lock().unwrap();
         let st = edit.as_ref().expect("still editing");
         assert_eq!(st.layout.zones.len(), 3, "left half was split into two quarters");
         let left = st.layout.zones[0];
@@ -298,7 +298,7 @@ mod tests {
         step(&mut rt);
         rt.pointer_up(500.0, 300.0);
         step(&mut rt);
-        let edit = engine.edit.lock().unwrap();
+        let edit = engine.editor.state.lock().unwrap();
         let st = edit.as_ref().expect("still editing");
         assert_eq!(st.layout.zones.len(), 1, "two selected halves merged into one");
         let z = st.layout.zones[0];

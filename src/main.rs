@@ -14,7 +14,7 @@ use snapdesk::model::{Config, modifier_combo};
 use snapdesk::native;
 use snapdesk::overlay_view::{OverlayUiState, OverlayView, overlay_poll, overlay_view};
 use snapdesk::state::{State, main_poll};
-use snapdesk::store;
+use snapdesk::store::{self, ConfigStore};
 use snapdesk::ui::main_view;
 
 /// Rune 的无窗口工具参数（--snap/--tree/...）出现时按无窗口模式运行：
@@ -113,15 +113,20 @@ fn main() {
     // 非打包运行时保证只跑一个实例（第二次启动会把请求交给已有实例并退出）；
     // 无窗口快照不参与单实例，避免正式版开着时没法生成快照。
     if !headless && !rune::single_instance("com.xduncle.snapdesk") { return; }
-    let engine = Engine::new();
+    // 配置只加载一次，之后由共享的 ConfigStore 统一读写；无窗口模式只用内存默认配置。
+    let loaded = if headless { Config::default() } else { store::load() };
+    let config_store = if headless {
+        ConfigStore::in_memory(loaded)
+    } else {
+        ConfigStore::at_path(loaded, store::config_path())
+    };
+    let engine = Engine::with_store(config_store.clone());
     let factory_engine = engine.clone();
     // 仅在无窗口工具模式下跳过叠加层和 keep_running；真实运行会把所有屏幕的叠加层挂到主 App 上。
     // accessory=true：macOS 以菜单栏应用运行，不显示底部 Dock 图标，顶部状态栏图标仍可打开主窗口。
     rune::run_windows_with(RunOptions { accessory: !headless }, move |displays: &[Display]| {
-        let loaded = if headless { Config::default() } else { store::load() };
-        let hotkey = loaded.hotkey.clone();
+        let hotkey = config_store.snapshot().hotkey;
         let modifier_only = modifier_combo(&hotkey);
-        factory_engine.set_config(&loaded);
         let init_engine = factory_engine.clone();
         // 默认快捷键是纯修饰键 ⌃⌥：用 NSEvent FlagsChanged 监听（没有普通按键可交给 Carbon）。
         // 如果用户在 config.json 里改成了带普通按键的组合（如 ctrl+alt+space），仍走 Rune 的 Carbon 快捷键。
@@ -163,9 +168,8 @@ fn main() {
             });
         // 顶部系统栏图标 + 下拉策略菜单；开机自启在后台线程同步，避免阻塞首帧。
         if !headless {
-            menubar::install(app_handle, &factory_engine, main_window);
-            let login_engine = factory_engine.clone();
-            std::thread::spawn(move || menubar::sync_login_on_startup(login_engine));
+            let tray = menubar::install(app_handle, factory_engine.clone(), config_store.clone(), main_window);
+            std::thread::spawn(move || menubar::sync_login_on_startup(tray));
         }
         vec![main_window_spec]
     });
