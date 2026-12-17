@@ -3,7 +3,7 @@ name = "snapdesk"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "Windows-style custom snap layouts for macOS, built with Rune"
+description = "Custom snap layouts for macOS inspired by PowerToys FancyZones, built with Rune"
 
 [lib]
 name = "snapdesk"

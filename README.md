@@ -1,6 +1,6 @@
 # SnapDesk
 
-参照 Windows 系统分屏做的 macOS 自定义分屏工具，用 Rust + Rune 编写，操作方式与 Windows 分屏基本一致。
+参照 Microsoft PowerToys 的 FancyZones 做的 macOS 自定义分屏工具，用 Rust + Rune 编写。FancyZones 是 Windows 上需单独安装的 PowerToys 组件，并非 Windows 原生功能；本工具的交互（拖动时显示区域、自定义布局编辑、跨区域吸附等）与它基本一致。
 
 ![SnapDesk 界面](assets/screenshot.png)
 
