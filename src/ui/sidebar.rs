@@ -37,7 +37,7 @@ pub fn sidebar(s: &State, p: &Palette) -> El {
 
     // 顶部留出 macOS 红黄绿交通灯按钮的位置，避免品牌标题块被遮挡
     col().key("sidebar").w(268.0).h_full().fill(p.sidebar).border_sides([0.0, 1.0, 0.0, 0.0], p.border)
-        .child(col().w_full().h_full().px(16.0).pt(30.0).pb(16.0).gap(12.0)
+        .child(col().w_full().h_full().px(16.0).pt(46.0).pb(16.0).gap(12.0)
             .child(brand)
             .child(section)
             .child(list_scroll)
