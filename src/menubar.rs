@@ -170,10 +170,27 @@ fn save_and_sync(engine: &Arc<Engine>, cfg: &Config) {
     engine.set_config(cfg);
 }
 
+/// 新版 macOS 上，从未注册过的 `SMAppService.mainAppService` 可能返回 `NotFound`；
+/// 只要进程确实在 `.app` 包内运行，就按「未注册」（Disabled）处理，而不是误判成未安装。
+fn normalize_status(status: LoginItemStatus, in_bundle: bool) -> LoginItemStatus {
+    if status == LoginItemStatus::NotFound && in_bundle {
+        LoginItemStatus::Disabled
+    } else {
+        status
+    }
+}
+
+/// 当前可执行文件是否位于 `.app` 包内（`.../Foo.app/Contents/MacOS/foo`）。
+fn running_in_app_bundle() -> bool {
+    std::env::current_exe()
+        .map(|path| path.components().any(|c| c.as_os_str().to_string_lossy().ends_with(".app")))
+        .unwrap_or(false)
+}
+
 /// 启动时按配置里的「开机自启」偏好同步系统登录项（可能阻塞，放到后台线程）。
 pub fn sync_login_on_startup(engine: Arc<Engine>) {
     let options = login_options();
-    let mut status = login_item::status_with(&options);
+    let mut status = normalize_status(login_item::status_with(&options), running_in_app_bundle());
     let want = engine.config().launch_at_login;
     if status == LoginItemStatus::NotFound || !status.is_supported() {
         engine.set_login_state(LoginState::from_status(status));
@@ -286,6 +303,14 @@ mod tests {
         assert!(labels.iter().any(|l| l == "Enable snapping"), "{labels:?}");
         assert!(labels.iter().any(|l| l == "Quit SnapDesk"), "{labels:?}");
         assert!(!labels.iter().any(|l| l.contains("退出")), "{labels:?}");
+    }
+
+    #[test]
+    fn not_found_inside_app_bundle_is_treated_as_unregistered() {
+        assert_eq!(normalize_status(LoginItemStatus::NotFound, true), LoginItemStatus::Disabled);
+        assert_eq!(normalize_status(LoginItemStatus::NotFound, false), LoginItemStatus::NotFound);
+        assert_eq!(normalize_status(LoginItemStatus::Unsupported, true), LoginItemStatus::Unsupported);
+        assert_eq!(normalize_status(LoginItemStatus::Enabled, true), LoginItemStatus::Enabled);
     }
 
     #[test]
