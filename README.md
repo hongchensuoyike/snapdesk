@@ -11,6 +11,10 @@ macOS 上的 Windows 风格自定义分屏工具，用 Rust + Rune 编写。
 
 首次使用需在「系统设置 → 隐私与安全性 → 辅助功能」中授权。
 
+## 语言
+
+支持 20 种界面语言：简体中文、繁體中文、English、日本語、한국어、Español、Français、Deutsch、Português (Brasil)、Italiano、Nederlands、Polski、Русский、Українська、العربية、हिन्दी、ไทย、Tiếng Việt、Bahasa Indonesia、Türkçe。
+
 ## 许可
 
 [MIT](LICENSE)
