@@ -32,3 +32,4 @@ pub fn frontmost_app_name() -> String { String::new() }
 
 pub fn window_bounds_of_owner(_owner: &str) -> Vec<[f64; 4]> { Vec::new() }
 pub fn install_modifier_hold(_combo: crate::model::ModifierCombo, _callback: std::sync::Arc<dyn Fn(bool) + Send + Sync + 'static>) {}
+pub fn present_on_active_space(_window: &rune::WindowHandle) -> bool { false }

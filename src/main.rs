@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use rune::{
-    App, AppSpec, Display, DisplayTarget, GlobalShortcutEvent, KeyPolicy, OverlayInput, OverlayLevel,
-    OverlayOptions, OverlayPlacement, OverlaySpec, RunOptions, Tx, WindowSpec,
+    App, AppSpec, Display, DisplayTarget, GlobalShortcutEvent, KeyPolicy, MacWindowOptions, OverlayInput,
+    OverlayLevel, OverlayOptions, OverlayPlacement, OverlaySpec, RunOptions, Tx, WindowSpec,
 };
 
 use snapdesk::edit_overlay::{EditorUiState, EditorView, editor_on_key, editor_overlay_poll, editor_overlay_view};
@@ -96,6 +96,9 @@ fn editor_overlay_spec(info: &DisplayInfo, display: &Display) -> OverlaySpec<Edi
         .on_key(editor_on_key)
 }
 
+/// NSWindow.CollectionBehavior：显示到当前激活的 Space，且可与其它 App 的全屏 Space 共存。
+const MAIN_COLLECTION_BEHAVIOR: usize = (1 << 1) | (1 << 8);
+
 fn main_spec() -> AppSpec<State> {
     AppSpec {
         min_size: Some((1100.0, 760.0)),
@@ -146,12 +149,24 @@ fn main() {
                 factory_engine.add_editor_overlay(info, edit_handle);
             }
         }
+        let app_handle = app.handle();
+        // 主窗口句柄留给系统栏的「打开 SnapDesk 窗口」：把已经显示在其他 Space 的窗口
+        // 同步搬到当前 Space 并置前（无窗口模式不会触发 on_created，也不安装系统栏）。
+        let main_window: menubar::MainWindowSlot = Arc::new(std::sync::Mutex::new(None));
+        let main_window_slot = main_window.clone();
+        // 主窗口跟随当前 Space（包括其它 App 的全屏 Space）：MoveToActiveSpace(1<<1)
+        // | FullScreenAuxiliary(1<<8)。默认的 Managed 会把窗口留在启动/上次显示时的 Space。
+        let main_window_spec = WindowSpec::from_app("main", app)
+            .macos_window(MacWindowOptions::default().collection_behavior(MAIN_COLLECTION_BEHAVIOR))
+            .on_created(move |window| {
+                if let Ok(mut slot) = main_window_slot.lock() { *slot = Some(window); }
+            });
         // 顶部系统栏图标 + 下拉策略菜单；开机自启在后台线程同步，避免阻塞首帧。
         if !headless {
-            menubar::install(app.handle(), &factory_engine);
+            menubar::install(app_handle, &factory_engine, main_window);
             let login_engine = factory_engine.clone();
             std::thread::spawn(move || menubar::sync_login_on_startup(login_engine));
         }
-        vec![WindowSpec::from_app("main", app)]
+        vec![main_window_spec]
     });
 }

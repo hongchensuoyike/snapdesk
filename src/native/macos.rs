@@ -16,8 +16,10 @@ use std::time::Duration;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
+use objc2::runtime::{AnyObject, Bool};
+use objc2::{MainThreadMarker, class, msg_send};
 use objc2_app_kit::{NSEvent, NSEventMask};
+use rune::raw_window_handle::RawWindowHandle;
 
 use crate::model::ModifierCombo;
 
@@ -588,6 +590,43 @@ pub fn snap_under_pointer(point: (f64, f64), target: [f64; 4]) -> SnapResult {
 /// 当前最前台 App 的名字（兜底显示用）。
 pub fn frontmost_app_name() -> String {
     "窗口".into()
+}
+
+/// 把已经显示的主窗口搬到当前激活的 Space（包括其它 App 的全屏 Space）并置前，
+/// 让从系统栏「打开 SnapDesk 窗口」时窗口落在用户眼前，而不是留在上次所在 Space。
+/// 窗口未创建、已隐藏（Rune 认为不可见）或不在主线程时返回 false，交给 Rune 的 open() 显示；
+/// 主窗口的 collectionBehavior 已设为 MoveToActiveSpace | FullScreenAuxiliary，显示时会落到当前 Space。
+pub fn present_on_active_space(window: &rune::WindowHandle) -> bool {
+    if MainThreadMarker::new().is_none() { return false; }
+    let Ok(presented) = window.with_raw_handle(|handle| {
+        let RawWindowHandle::AppKit(appkit) = handle.as_raw() else { return false; };
+        // SAFETY: 在主线程拿到存活的 NSView（winit 的视图），它属于同一个 NSWindow；只在回调内使用指针，
+        // 不保留到回调外。NSApplication.sharedApplication 与这些无参数/单 nil 参数方法都是 AppKit 常规调用。
+        unsafe {
+            let view = appkit.ns_view.as_ptr().cast::<AnyObject>();
+            let ns_window: *mut AnyObject = msg_send![view, window];
+            if ns_window.is_null() { return false; }
+            let visible: Bool = msg_send![ns_window, isVisible];
+            if !visible.as_bool() { return false; }
+            let mini: Bool = msg_send![ns_window, isMiniaturized];
+            if mini.as_bool() {
+                let _: () = msg_send![ns_window, deminiaturize: ptr::null::<AnyObject>()];
+            }
+            let on_active: Bool = msg_send![ns_window, isOnActiveSpace];
+            if !on_active.as_bool() {
+                // MoveToActiveSpace 只在重新 order in 时生效：先把仍在其它 Space 的窗口 orderOut。
+                let _: () = msg_send![ns_window, orderOut: ptr::null::<AnyObject>()];
+            }
+            let ns_app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            if !ns_app.is_null() {
+                // SAFETY: 与 winit/AppKit 常规激活一致；菜单栏应用也要靠它把窗口带到前台。
+                let _: () = msg_send![ns_app, activateIgnoringOtherApps: true];
+            }
+            let _: () = msg_send![ns_window, makeKeyAndOrderFront: ptr::null::<AnyObject>()];
+            true
+        }
+    }) else { return false; };
+    presented
 }
 
 #[cfg(test)]

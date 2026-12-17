@@ -4,10 +4,10 @@
 //! 主窗口的 main_poll 会通过 Engine::config_seq 发现外部变更并刷新界面。菜单在点击展开前
 //! （MenuOpened）和每次 Engine::set_config 时重建，保证主窗口 / 桌面编辑器 / 系统栏三处状态一致。
 
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 use rune::login_item::{self, LoginItemOptions, LoginItemStatus};
-use rune::{AppHandle, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec};
+use rune::{AppHandle, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, WindowHandle};
 
 use crate::engine::{Engine, LoginState};
 use crate::model::Config;
@@ -94,8 +94,11 @@ fn in_glyph(u: f64, v: f64) -> bool {
     border || divider
 }
 
+/// 主窗口句柄的共享槽：主窗口创建后由 on_created 写入，系统栏用它把主窗口带回当前 Space。
+pub type MainWindowSlot = Arc<Mutex<Option<WindowHandle>>>;
+
 /// 在真实运行（非无窗口）时安装系统栏图标。必须在主线程调用。
-pub fn install(app: AppHandle<State>, engine: &Arc<Engine>) {
+pub fn install(app: AppHandle<State>, engine: &Arc<Engine>, main_window: MainWindowSlot) {
     let spec = TraySpec::new(TRAY_ID, "SnapDesk", tray_icon())
         .tooltip("SnapDesk — 点击选择分屏策略")
         .menu_on_primary_click(true)
@@ -103,11 +106,11 @@ pub fn install(app: AppHandle<State>, engine: &Arc<Engine>) {
     let weak: Weak<Engine> = Arc::downgrade(engine);
     let app_for_cb = app.clone();
     let handler = move |event: TrayEvent| match event {
-        TrayEvent::Menu(id) => on_menu(&app_for_cb, &weak, &id),
+        TrayEvent::Menu(id) => on_menu(&app_for_cb, &weak, &main_window, &id),
         TrayEvent::MenuOpened => {
             if let Some(engine) = weak.upgrade() { engine.refresh_tray_menu(); }
         }
-        TrayEvent::Activate { token: _ } => app_for_cb.open(),
+        TrayEvent::Activate { token: _ } => open_main(&app_for_cb, &main_window),
         _ => {}
     };
     match Tray::new(spec, handler) {
@@ -116,7 +119,18 @@ pub fn install(app: AppHandle<State>, engine: &Arc<Engine>) {
     }
 }
 
-fn on_menu(app: &AppHandle<State>, weak: &Weak<Engine>, id: &str) {
+/// 打开主窗口：先让仍在其它 Space（例如别的全屏 Space）的已显示窗口搬到当前 Space 并置前，
+/// 再交给 Rune 的 open() 完成隐藏/最小化窗口的显示、激活与重绘。
+/// 窗口隐藏时 present_on_active_space 返回 false，由 Rune 显示；主窗口的
+/// collectionBehavior 已包含 MoveToActiveSpace，显示时会落到当前 Space。
+fn open_main(app: &AppHandle<State>, main_window: &MainWindowSlot) {
+    if let Some(handle) = main_window.lock().ok().and_then(|slot| slot.clone()) {
+        let _ = crate::native::present_on_active_space(&handle);
+    }
+    app.open();
+}
+
+fn on_menu(app: &AppHandle<State>, weak: &Weak<Engine>, main_window: &MainWindowSlot, id: &str) {
     let Some(engine) = weak.upgrade() else { return };
     if let Some(layout_id) = id.strip_prefix(LAYOUT_PREFIX) {
         select_layout(&engine, layout_id);
@@ -125,7 +139,7 @@ fn on_menu(app: &AppHandle<State>, weak: &Weak<Engine>, id: &str) {
     match id {
         "enabled" => toggle_enabled(&engine),
         "edit" => { let cfg = engine.config(); engine.begin_edit(&cfg); }
-        "open" => app.open(),
+        "open" => open_main(app, main_window),
         "login" => toggle_login(&engine),
         "quit" => app.quit(),
         _ => {}
