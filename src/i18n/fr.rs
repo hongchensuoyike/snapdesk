@@ -86,4 +86,9 @@ pub static TABLE: &[(Key, &str)] = &[
     (Key::SaveMkdir, "Impossible de créer le dossier de configuration {} : {}"),
     (Key::SaveSerialize, "Échec de la sérialisation de la configuration : {}"),
     (Key::SaveFailed, "Échec de l’enregistrement de la configuration {} : {}"),
+    (Key::CurrentLayout, "Disposition actuelle"),
+    (Key::GuideStep1Title, "Maintenez et faites glisser une fenêtre"),
+    (Key::GuideStep1Body, "Déplacez-la sur une zone mise en surbrillance du bureau"),
+    (Key::GuideStep2Title, "Relâchez la souris pour l'aimanter"),
+    (Key::GuideStep2Body, "La fenêtre s'aligne sur la taille et la position de la zone"),
 ];

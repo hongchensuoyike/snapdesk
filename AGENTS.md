@@ -55,10 +55,10 @@ cargo run --bin editor-preview -- --snap snapshots/editor-layout.png --scene lay
 - `src/engine.rs` — Engine/DisplayInfo/Session 状态机、overlay poll、snap 编排、zone_target/hover_at/display_at + tests；使用共享 `ConfigStore`，不直接碰托盘/登录项。
 - `src/engine_edit.rs` — 引擎的桌面编辑会话（`EditorHub`：叠加层句柄 / 草稿 / EditOutcome）：显示/隐藏交互式叠加层、16ms 指针/Shift 轮询、确认保存（写 `ConfigStore`）与结果回传 + tests。
 - `src/overlay_view.rs` — OverlayView 快照 + Rune 吸附叠加层视图 + 无窗口渲染 tests。
-- `src/state.rs` — 主窗口 State、策略管理与全屏编辑入口（select/rename/duplicate/new_blank_layout/delete/edit_on_desktop/new_layout_on_desktop/toggle/request_permission）、on_hotkey、main_poll。主窗口不再提供画布编辑：`ui/editor.rs` 只渲染当前策略的只读预览，区域调整只在桌面全屏蒙版编辑器里做。系统栏 / 桌面编辑器等外部修改通过 `ConfigStore::seq()` 在 main_poll 里同步回 State。
+- `src/state.rs` — 主窗口 State、策略管理与全屏编辑入口（select/rename/duplicate/new_blank_layout/delete/edit_on_desktop/new_layout_on_desktop/toggle/request_permission）、on_hotkey、main_poll。主窗口不再提供画布编辑也不重复画区域预览：`ui/header.rs` 与 `ui/workbench.rs` 只显示当前策略标题/摘要和全屏编辑入口，区域调整只在桌面全屏蒙版编辑器里做。系统栏 / 桌面编辑器等外部修改通过 `ConfigStore::seq()` 在 main_poll 里同步回 State。
 - `src/menubar.rs` — 顶部系统栏（NSStatusBar）模板图标与菜单、策略菜单项、`LoginState` 与开机自启（SMAppService）启动同步与开关、`TrayController`（订阅 `ConfigStore`）+ tests；headless 不安装。
 - `src/i18n/` — 20 种界面语言文案表与 `Lang`/`tr`/`tf` 辅助 + 文案完整性 tests。
-- `src/ui/` — 主窗口视图：theme / widgets / sidebar / header / editor / main_view；纯函数 `&State -> El`。
+- `src/ui/` — 主窗口视图：theme / widgets / sidebar / header / workbench / main_view；纯函数 `&State -> El`。右侧只放当前策略标题/摘要、全屏编辑入口与两步吸附说明，不再重复画区域预览。
 - `src/native/macos.rs` — macOS FFI：AXUIElement、CGWindowList、NSEvent（鼠标位置/左键/Shift/修饰键快捷键）、权限检查/提示/打开设置页。
 - `src/native/rules.rs` — 平台桥接里的纯规则（无 unsafe、跨平台单测）：frame 误差与重试阈值、AX 窗口匹配打分、CGWindowList 过滤、修饰键状态转换、AX 错误文案；公共数据类型 SnapOk / TargetWindow / SnapResult 在 `native/mod.rs`，macOS 与 stub 共用。
 - `src/main.rs` — 入口：无窗口判断用 Rune 公开的 `rune::is_headless()`（不要在 App 里自己维护 CLI 参数表）；加载一次配置并创建共享 `ConfigStore` 与 `Engine`；每块屏幕创建吸附 `OverlaySpec` 和交互式编辑 `OverlaySpec` 并把 handle 注册进 Engine；主 App 用 `keep_running` + 全局快捷键监听 + 系统栏。

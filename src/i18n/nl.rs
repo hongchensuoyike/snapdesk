@@ -86,4 +86,9 @@ pub static TABLE: &[(Key, &str)] = &[
     (Key::SaveMkdir, "Kan configuratiemap {} niet maken: {}"),
     (Key::SaveSerialize, "Kan configuratie niet serialiseren: {}"),
     (Key::SaveFailed, "Kan configuratie {} niet opslaan: {}"),
+    (Key::CurrentLayout, "Huidige indeling"),
+    (Key::GuideStep1Title, "Houd vast en sleep een venster"),
+    (Key::GuideStep1Body, "Verplaats het over een gemarkeerde zone op het bureaublad"),
+    (Key::GuideStep2Title, "Laat de muis los om vast te klikken"),
+    (Key::GuideStep2Body, "Het venster lijnt automatisch uit op de grootte en positie van de zone"),
 ];

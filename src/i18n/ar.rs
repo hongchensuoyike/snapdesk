@@ -86,4 +86,9 @@ pub static TABLE: &[(Key, &str)] = &[
     (Key::SaveMkdir, "تعذّر إنشاء مجلد الإعدادات {}: {}"),
     (Key::SaveSerialize, "فشل تسلسل الإعدادات: {}"),
     (Key::SaveFailed, "فشل حفظ الإعدادات {}: {}"),
+    (Key::CurrentLayout, "التخطيط الحالي"),
+    (Key::GuideStep1Title, "اضغط باستمرار واسحب النافذة"),
+    (Key::GuideStep1Body, "حرّكها فوق أي منطقة مضاءة على سطح المكتب"),
+    (Key::GuideStep2Title, "أفلت الفأرة للتثبيت"),
+    (Key::GuideStep2Body, "تُحاذى النافذة تلقائيًا مع حجم المنطقة وموضعها"),
 ];

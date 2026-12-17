@@ -61,7 +61,7 @@ pub static TABLE: &[(Key, &str)] = &[
     (Key::OverlayHintDrag, "把窗口拖到高亮区域，松开鼠标即可吸附"),
     (Key::OverlayHintSelect, "把鼠标移到另一个区域，松开即可吸附"),
     (Key::OverlayWarningPermission, "尚未授权「辅助功能」：请在 SnapDesk 主窗口中点「去授权」"),
-    (Key::EditHint, "移动鼠标出分割线 · 单击分割 · Shift 切横线 · 拖动框选，松开自动合并"),
+    (Key::EditHint, "移动鼠标预览分割线 · 单击切分 · Shift 切换横线 · 拖动框选，松开自动合并"),
     (Key::EditDirectionH, "分割方向：横线（Shift）"),
     (Key::EditDirectionV, "分割方向：竖线（按住 Shift 变横线）"),
     (Key::EditMergeCount, "松开自动合并 {} 个区域"),
@@ -86,4 +86,9 @@ pub static TABLE: &[(Key, &str)] = &[
     (Key::SaveMkdir, "无法创建配置目录 {}：{}"),
     (Key::SaveSerialize, "序列化配置失败：{}"),
     (Key::SaveFailed, "保存配置失败 {}：{}"),
+    (Key::CurrentLayout, "当前策略"),
+    (Key::GuideStep1Title, "按住并拖动窗口"),
+    (Key::GuideStep1Body, "移到桌面上任意高亮区域上方"),
+    (Key::GuideStep2Title, "松开鼠标即可吸附"),
+    (Key::GuideStep2Body, "窗口自动对齐到该区域的尺寸与位置"),
 ];

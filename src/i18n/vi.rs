@@ -86,4 +86,9 @@ pub static TABLE: &[(Key, &str)] = &[
     (Key::SaveMkdir, "Không thể tạo thư mục cấu hình {}: {}"),
     (Key::SaveSerialize, "Không thể tuần tự hóa cấu hình: {}"),
     (Key::SaveFailed, "Không thể lưu cấu hình {}: {}"),
+    (Key::CurrentLayout, "Bố cục hiện tại"),
+    (Key::GuideStep1Title, "Giữ và kéo cửa sổ"),
+    (Key::GuideStep1Body, "Di chuyển cửa sổ lên bất kỳ vùng được tô sáng nào trên màn hình"),
+    (Key::GuideStep2Title, "Thả chuột để bám dính"),
+    (Key::GuideStep2Body, "Cửa sổ tự động căn khớp với kích thước và vị trí của vùng"),
 ];

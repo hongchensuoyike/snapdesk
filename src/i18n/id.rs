@@ -86,4 +86,9 @@ pub static TABLE: &[(Key, &str)] = &[
     (Key::SaveMkdir, "Tidak dapat membuat direktori konfigurasi {}: {}"),
     (Key::SaveSerialize, "Gagal serialisasi konfigurasi: {}"),
     (Key::SaveFailed, "Gagal menyimpan konfigurasi {}: {}"),
+    (Key::CurrentLayout, "Tata letak saat ini"),
+    (Key::GuideStep1Title, "Tahan dan seret jendela"),
+    (Key::GuideStep1Body, "Pindahkan ke zona yang disorot di desktop"),
+    (Key::GuideStep2Title, "Lepaskan mouse untuk menempel"),
+    (Key::GuideStep2Body, "Jendela otomatis sejajar dengan ukuran dan posisi zona"),
 ];

@@ -86,4 +86,9 @@ pub static TABLE: &[(Key, &str)] = &[
     (Key::SaveMkdir, "Yapılandırma dizini oluşturulamıyor {}: {}"),
     (Key::SaveSerialize, "Yapılandırma serileştirilemedi: {}"),
     (Key::SaveFailed, "Yapılandırma kaydedilemedi {}: {}"),
+    (Key::CurrentLayout, "Geçerli düzen"),
+    (Key::GuideStep1Title, "Basılı tutup bir pencereyi sürükleyin"),
+    (Key::GuideStep1Body, "Masaüstündeki vurgulanan herhangi bir alanın üzerine taşıyın"),
+    (Key::GuideStep2Title, "Yapıştırmak için fareyi bırakın"),
+    (Key::GuideStep2Body, "Pencere alanın boyutu ve konumuyla otomatik hizalanır"),
 ];

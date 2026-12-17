@@ -86,4 +86,9 @@ pub static TABLE: &[(Key, &str)] = &[
     (Key::SaveMkdir, "Nie można utworzyć katalogu konfiguracji {}: {}"),
     (Key::SaveSerialize, "Nie udało się serializować konfiguracji: {}"),
     (Key::SaveFailed, "Nie udało się zapisać konfiguracji {}: {}"),
+    (Key::CurrentLayout, "Bieżący układ"),
+    (Key::GuideStep1Title, "Przytrzymaj i przeciągnij okno"),
+    (Key::GuideStep1Body, "Przenieś je nad dowolną podświetloną strefę na pulpicie"),
+    (Key::GuideStep2Title, "Puść przycisk myszy, aby przyciągnąć"),
+    (Key::GuideStep2Body, "Okno automatycznie wyrówna się do rozmiaru i położenia strefy"),
 ];

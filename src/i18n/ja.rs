@@ -86,4 +86,9 @@ pub static TABLE: &[(Key, &str)] = &[
     (Key::SaveMkdir, "設定ディレクトリ {} を作成できません：{}"),
     (Key::SaveSerialize, "設定のシリアライズに失敗しました：{}"),
     (Key::SaveFailed, "設定 {} の保存に失敗しました：{}"),
+    (Key::CurrentLayout, "現在のレイアウト"),
+    (Key::GuideStep1Title, "長押ししてウィンドウをドラッグ"),
+    (Key::GuideStep1Body, "デスクトップ上のハイライトされた領域へ移動"),
+    (Key::GuideStep2Title, "マウスを離すとスナップ"),
+    (Key::GuideStep2Body, "ウィンドウが領域のサイズと位置に自動で揃います"),
 ];

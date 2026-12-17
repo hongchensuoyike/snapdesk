@@ -86,4 +86,9 @@ pub static TABLE: &[(Key, &str)] = &[
     (Key::SaveMkdir, "설정 디렉터리를 만들 수 없습니다 {}: {}"),
     (Key::SaveSerialize, "설정 직렬화 실패: {}"),
     (Key::SaveFailed, "설정 저장 실패 {}: {}"),
+    (Key::CurrentLayout, "현재 레이아웃"),
+    (Key::GuideStep1Title, "길게 눌러 창 드래그"),
+    (Key::GuideStep1Body, "데스크톱의 강조 표시된 영역 위로 이동"),
+    (Key::GuideStep2Title, "마우스를 놓으면 스냅"),
+    (Key::GuideStep2Body, "창이 영역의 크기와 위치에 자동으로 맞춰집니다"),
 ];

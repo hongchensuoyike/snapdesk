@@ -86,4 +86,9 @@ pub static TABLE: &[(Key, &str)] = &[
     (Key::SaveMkdir, "Impossibile creare la directory di configurazione {}: {}"),
     (Key::SaveSerialize, "Impossibile serializzare la configurazione: {}"),
     (Key::SaveFailed, "Impossibile salvare la configurazione {}: {}"),
+    (Key::CurrentLayout, "Layout attuale"),
+    (Key::GuideStep1Title, "Tieni premuto e trascina una finestra"),
+    (Key::GuideStep1Body, "Spostala su qualsiasi zona evidenziata del desktop"),
+    (Key::GuideStep2Title, "Rilascia il mouse per agganciare"),
+    (Key::GuideStep2Body, "La finestra si allinea alle dimensioni e alla posizione della zona"),
 ];

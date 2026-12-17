@@ -1,4 +1,4 @@
-//! 主界面的无窗口交互测试：策略列表管理、只读预览不能编辑、全屏编辑入口、开关不重复出现。
+//! 主界面的无窗口交互测试：策略列表管理、工作台布局、全屏编辑入口、开关不重复出现。
 
 use rune::{Env, Runtime};
 
@@ -7,7 +7,7 @@ use crate::state::State;
 use crate::ui::main_view;
 
 fn app() -> Runtime<State> {
-    let mut rt = Runtime::new(State::new(Engine::new(), true), main_view, (1140.0, 790.0), Env::new(true, 2.0));
+    let mut rt = Runtime::new(State::new(Engine::new(), true), main_view, (1000.0, 560.0), Env::new(true, 2.0));
     rt.frame(0.0);
     rt
 }
@@ -156,7 +156,7 @@ fn failed_save_rolls_back_view_and_shows_notice() {
     std::fs::write(&blocker, b"x").unwrap();
     let store = crate::store::ConfigStore::at_path(crate::model::Config::default(), blocker.join("config.json"));
     let engine = Engine::with_store(store);
-    let mut rt = Runtime::new(State::new(engine, true), main_view, (1140.0, 790.0), Env::new(true, 2.0));
+    let mut rt = Runtime::new(State::new(engine, true), main_view, (1000.0, 560.0), Env::new(true, 2.0));
     rt.frame(0.0);
     let before = rt.state.config.clone();
     rt.state.set_language("en");
@@ -184,24 +184,24 @@ fn sync_store_pulls_external_change_and_refreshes_name() {
 }
 
 #[test]
-fn main_window_preview_is_read_only_without_edit_controls() {
-    let mut rt = app();
-    for gone in ["split-vertical", "split-horizontal", "add-zone", "remove-zone", "zone-resize-0", "preview-overlay"] {
-        assert!(rt.find(gone).is_none(), "main window edit control {gone} should be gone");
+fn main_window_is_workbench_without_duplicate_preview() {
+    let rt = app();
+    for gone in ["screen", "canvas-zone-0", "editor-card", "split-vertical", "split-horizontal", "add-zone", "remove-zone", "zone-resize-0", "preview-overlay"] {
+        assert!(rt.find(gone).is_none(), "主窗口不再显示重复预览或画布编辑控件 {gone}");
     }
-    let before = rt.state.config.clone();
-    // 预览里的区域块只是展示：点击、拖动都不应改变布局。
-    rt.click("canvas-zone-0");
-    step(&mut rt);
-    assert_eq!(rt.state.config, before, "clicking preview must not edit layout");
-    let (r, _) = rt.presented("canvas-zone-0").expect("readonly zone preview presented");
-    let (x, y, w, h) = (r[0], r[1], r[2], r[3]);
-    let start = (x + w * 0.5, y + h * 0.4);
-    rt.pointer_down(start.0, start.1);
-    step(&mut rt);
-    rt.pointer_move(start.0 + 60.0, start.1 + 30.0);
-    step(&mut rt);
-    rt.pointer_up(start.0 + 60.0, start.1 + 30.0);
-    step(&mut rt);
-    assert_eq!(rt.state.config, before, "dragging preview must not edit layout");
+    for present in ["current-layout-caption", "layout-name", "layout-summary", "edit-cta", "snap-guide", "desktop-edit"] {
+        assert!(rt.find(present).is_some(), "工作台缺少 {present}");
+    }
+    let (summary, _) = rt.presented("layout-summary").expect("区域摘要已显示");
+    let (title, _) = rt.presented("layout-name").expect("策略名输入框已显示");
+    let (cta, _) = rt.presented("edit-cta").expect("全屏编辑卡片已显示");
+    let (btn, _) = rt.presented("desktop-edit").expect("全屏编辑按钮已显示");
+    let (guide, _) = rt.presented("snap-guide").expect("吸附说明卡片已显示");
+    assert!(summary[1] >= title[1] + title[3], "摘要应在策略名下方: title={title:?} summary={summary:?}");
+    assert!(cta[1] >= summary[1] + summary[3], "编辑卡片应在摘要下方: summary={summary:?} cta={cta:?}");
+    assert!(guide[1] >= cta[1] + cta[3], "吸附说明应在编辑卡片下方: cta={cta:?} guide={guide:?}");
+    let in_cta = btn[0] >= cta[0] && btn[1] >= cta[1]
+        && btn[0] + btn[2] <= cta[0] + cta[2] && btn[1] + btn[3] <= cta[1] + cta[3];
+    assert!(in_cta, "全屏编辑按钮应在编辑卡片内: cta={cta:?} btn={btn:?}");
+    assert!(summary[2] > 40.0, "摘要应有可见宽度: {summary:?}");
 }

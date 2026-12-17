@@ -91,10 +91,10 @@ const MAIN_COLLECTION_BEHAVIOR: usize = (1 << 1) | (1 << 8);
 
 fn main_spec() -> AppSpec<State> {
     AppSpec {
-        min_size: Some((1100.0, 760.0)),
+        min_size: Some((920.0, 520.0)),
         scenes: SCENES,
         poll: Some(main_poll),
-        ..AppSpec::without_init("SnapDesk", (1140.0, 790.0), main_view)
+        ..AppSpec::without_init("SnapDesk", (1000.0, 560.0), main_view)
     }
 }
 

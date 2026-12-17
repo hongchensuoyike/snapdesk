@@ -86,4 +86,9 @@ pub static TABLE: &[(Key, &str)] = &[
     (Key::SaveMkdir, "Cannot create config directory {}: {}"),
     (Key::SaveSerialize, "Failed to serialize config: {}"),
     (Key::SaveFailed, "Failed to save config {}: {}"),
+    (Key::CurrentLayout, "Current Layout"),
+    (Key::GuideStep1Title, "Hold and drag a window"),
+    (Key::GuideStep1Body, "Move it over any highlighted zone on the desktop"),
+    (Key::GuideStep2Title, "Release the mouse to snap"),
+    (Key::GuideStep2Body, "The window aligns to the zone's size and position"),
 ];
