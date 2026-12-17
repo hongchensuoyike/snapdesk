@@ -191,7 +191,7 @@ mod tests {
             work: [0.0, 25.0, 700.0, 400.0],
             hovered: Some(1),
             hint: "把窗口拖到高亮区域，松开鼠标即可吸附".into(),
-            hotkey: "ctrl+alt+s".into(),
+            hotkey: "ctrl+alt".into(),
             ..Default::default()
         };
         let mut rt = rune::Runtime::new(

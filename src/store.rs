@@ -23,7 +23,17 @@ pub fn load() -> Config { load_from(&config_path()) }
 pub fn load_from(path: &Path) -> Config {
     match fs::read_to_string(path) {
         Ok(text) => match serde_json::from_str::<Config>(&text) {
-            Ok(mut config) => { config.normalize(); config }
+            Ok(mut config) => {
+                let before = config.clone();
+                config.normalize();
+                // 旧默认快捷键等迁移结果立即落盘，避免磁盘上一直留着旧值。
+                if config != before {
+                    if let Err(err) = save_to(path, &config) {
+                        eprintln!("snapdesk: 迁移后的配置写回失败（不影响本次运行）：{err}");
+                    }
+                }
+                config
+            }
             Err(err) => {
                 eprintln!("snapdesk: 配置文件无法解析（{}），先用内置预设：{err}", path.display());
                 Config::default()
@@ -66,6 +76,26 @@ mod tests {
         let loaded = load_from(&path);
         assert_eq!(loaded, config);
         assert!(!path.with_extension("json.tmp").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn loading_old_config_migrates_hotkey_on_disk() {
+        let dir = std::env::temp_dir().join(format!("snapdesk-store-migrate-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        let mut old = Config::default();
+        old.hotkey = "ctrl+alt+s".into();
+        old.active = "preset-work".into();
+        fs::write(&path, serde_json::to_string_pretty(&old).unwrap()).unwrap();
+        let loaded = load_from(&path);
+        assert_eq!(loaded.hotkey, "ctrl+alt");
+        assert_eq!(loaded.active, "preset-work");
+        // 迁移后的值已经写回磁盘
+        let on_disk: Config = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(on_disk.hotkey, "ctrl+alt");
+        let loaded_again = load_from(&path);
+        assert_eq!(loaded_again, loaded);
         let _ = fs::remove_dir_all(&dir);
     }
 

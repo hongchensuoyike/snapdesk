@@ -312,8 +312,21 @@ impl Config {
         if !self.layouts.iter().any(|l| l.id == self.active) {
             self.active = self.layouts[0].id.clone();
         }
-        if self.hotkey.trim().is_empty() { self.hotkey = default_hotkey(); }
+        if self.hotkey.trim().is_empty() || is_legacy_default_hotkey(&self.hotkey) {
+            self.hotkey = default_hotkey();
+        }
     }
+}
+
+/// 旧版默认快捷键 ctrl+alt+s（含 control/option 别名与任意顺序）迁移到新的纯修饰键默认值。
+/// 用户要求去掉 S 键；旧配置里残留的旧默认值如果不迁移，界面会继续显示 ⌃⌥S 并走 Carbon 快捷键。
+fn is_legacy_default_hotkey(hotkey: &str) -> bool {
+    let parts: Vec<String> = hotkey.split('+').map(|p| p.trim().to_ascii_lowercase()).collect();
+    if parts.len() != 3 { return false; }
+    let has_ctrl = parts.iter().any(|p| p == "ctrl" || p == "control");
+    let has_alt = parts.iter().any(|p| p == "alt" || p == "option" || p == "opt");
+    let has_s = parts.iter().any(|p| p == "s");
+    has_ctrl && has_alt && has_s
 }
 
 /// 纯修饰键组合，例如同时按住 Control+Option。
@@ -507,5 +520,28 @@ mod tests {
         assert_eq!(modifier_combo(""), None);
         assert_eq!(modifier_combo("mod"), Some(ModifierCombo { ctrl: false, alt: false, shift: false, cmd: true }));
         assert_eq!(Config::default().hotkey, "ctrl+alt");
+    }
+
+    #[test]
+    fn legacy_default_hotkey_with_s_migrates_to_ctrl_alt() {
+        let mut c = Config::default();
+        c.hotkey = "ctrl+alt+s".into();
+        c.normalize();
+        assert_eq!(c.hotkey, "ctrl+alt");
+        c.hotkey = "Control+Option+S".into();
+        c.normalize();
+        assert_eq!(c.hotkey, "ctrl+alt");
+        // 用户自己配的其它带按键组合保持不变
+        c.hotkey = "ctrl+alt+space".into();
+        c.normalize();
+        assert_eq!(c.hotkey, "ctrl+alt+space");
+        c.hotkey = "ctrl+alt+shift+s".into();
+        c.normalize();
+        assert_eq!(c.hotkey, "ctrl+alt+shift+s");
+        // 老配置文件里的旧默认值经 normalize 迁移为纯修饰键
+        let mut old: Config = serde_json::from_str(r#"{"layouts":[],"active":"x","hotkey":"ctrl+alt+s"}"#).unwrap();
+        old.normalize();
+        assert_eq!(old.hotkey, "ctrl+alt");
+        assert!(modifier_combo(&old.hotkey).unwrap().matches(true, true, false, false));
     }
 }
