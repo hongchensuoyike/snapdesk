@@ -114,11 +114,11 @@ fn permission_status(s: &State, p: &Palette) -> El {
             .h(24.0).px(7.0).radius(6.0).center().fill(white(0.0)).hover_fill(white(0.035)).cursor(Cursor::Pointer)
             .on_press(|s: &mut State| s.refresh_permission())
             .child(text(tr(s.lang, Key::Recheck)).font(font(11.0, 500.0)).color(p.text_faint));
-        return col().key("permission-ok").w_full().gap(3.0)
-            .child(row().w_full().gap(8.0).pl(2.0).center_y()
-                .child(dot(p.green, 6.0))
-                .child(text(tr(s.lang, Key::PermissionOn)).font(font(11.5, 500.0)).color(p.text_faint).grow(1.0).min_w(0.0).wrap()))
-            .child(row().w_full().child(el().grow(1.0)).child(recheck));
+        // 状态文案与「重新检查」放在同一行，避免上下错开。
+        return row().key("permission-ok").w_full().gap(8.0).pl(2.0).center_y()
+            .child(dot(p.green, 6.0))
+            .child(text(tr(s.lang, Key::PermissionOn)).key("permission-on").font(font(11.5, 500.0)).color(p.text_faint).grow(1.0).min_w(0.0).wrap())
+            .child(recheck);
     }
     let grant = primary_button("grant-permission", tr(s.lang, Key::Grant), p).h(32.0).on_press(|s: &mut State| s.request_permission());
     let recheck = secondary_button("recheck-permission", tr(s.lang, Key::Recheck), p).h(32.0).on_press(|s: &mut State| s.refresh_permission());

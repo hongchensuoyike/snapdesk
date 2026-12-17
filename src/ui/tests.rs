@@ -81,6 +81,12 @@ fn enable_switch_is_not_duplicated_in_main_window() {
     let rt = app();
     assert!(rt.find("enable-switch").is_none(), "主窗口不再重复放启用开关，统一由顶部系统栏菜单控制");
     assert!(rt.find("delete-layout").is_none(), "删除不再以文字按钮放在主区顶部");
+    let (status, _) = rt.presented("permission-on").expect("权限状态文案已显示");
+    let (recheck, _) = rt.presented("recheck-permission").expect("重新检查按钮已显示");
+    let status_cy = status[1] + status[3] * 0.5;
+    let recheck_cy = recheck[1] + recheck[3] * 0.5;
+    assert!((status_cy - recheck_cy).abs() < 1.0, "权限状态与重新检查应在同一行: status={status:?} recheck={recheck:?}");
+    assert!(recheck[0] >= status[0] + status[2], "重新检查应紧跟状态文案右侧: status={status:?} recheck={recheck:?}");
 }
 
 #[test]
