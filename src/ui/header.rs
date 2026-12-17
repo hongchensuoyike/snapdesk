@@ -1,4 +1,4 @@
-//! 主区顶部：无边框的大标题、一句状态说明，右侧只留删除和全屏编辑。
+//! 主区顶部：无边框的大标题、一句状态说明，右侧只留全屏编辑。
 //! 分屏启用/暂停统一由顶部系统栏菜单控制，主窗口不再重复放开关。
 
 use rune::{Align, Cursor, El, col, el, row, text, text_input};
@@ -17,17 +17,6 @@ pub fn header(s: &State, p: &Palette) -> El {
         .on_edit(|s: &mut State| &mut s.name_edit)
         .on_input_change(|s: &mut State, _| s.rename_layout());
 
-    let can_delete = s.config.layouts.len() > 1;
-    let mut delete = row().key("delete-layout").role("button").label("删除当前策略").focusable(can_delete)
-        .h(34.0).px(9.0).radius(8.0).center().fill(white(0.0));
-    if can_delete {
-        delete = delete.hover_fill(srgb(37, 26, 29)).cursor(Cursor::Pointer)
-            .on_press(|s: &mut State| s.delete_layout())
-            .child(text("删除").font(font(12.0, 500.0)).color(p.text_faint));
-    } else {
-        delete = delete.disabled(true).child(text("删除").font(font(12.0, 500.0)).color(srgb(56, 59, 68)));
-    }
-
     let desktop_edit = row().key("desktop-edit").role("button").label("在桌面上全屏编辑策略").focusable(true)
         .h(34.0).px(15.0).radius(9.0).center().gap(7.0)
         .fill(p.accent).hover_fill(srgb(146, 172, 255)).cursor(Cursor::Pointer)
@@ -36,7 +25,7 @@ pub fn header(s: &State, p: &Palette) -> El {
 
     let title_row = row().w_full().gap(8.0).center_y()
         .child(name_field).child(el().grow(1.0))
-        .child(delete).child(desktop_edit);
+        .child(desktop_edit);
 
     let sub_row = subtitle_row(s, &hk, p);
     col().key("header").w_full().gap(8.0).child(title_row).child(sub_row)

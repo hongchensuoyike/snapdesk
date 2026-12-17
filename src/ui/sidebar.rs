@@ -10,8 +10,9 @@ use crate::ui::widgets::{dot, primary_button, secondary_button};
 const ITEM_H: f32 = 40.0;
 
 pub fn sidebar(s: &State, p: &Palette) -> El {
+    let can_delete = s.config.layouts.len() > 1;
     let items: Vec<El> = s.config.layouts.iter().enumerate()
-        .map(|(i, layout)| layout_item(i, layout, s.config.active == layout.id, p))
+        .map(|(i, layout)| layout_item(i, layout, s.config.active == layout.id, can_delete, p))
         .collect();
     let list = col().w_full().gap(3.0).children(items);
     let list_scroll = el().key("layout-list").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(list);
@@ -42,16 +43,35 @@ pub fn sidebar(s: &State, p: &Palette) -> El {
             .child(permission_status(s, p)))
 }
 
-fn layout_item(idx: usize, layout: &Layout, selected: bool, p: &Palette) -> El {
+fn layout_item(idx: usize, layout: &Layout, selected: bool, can_delete: bool, p: &Palette) -> El {
     let fill = if selected { srgb(29, 31, 38) } else { srgb(17, 18, 22) };
     let hover = if selected { srgb(33, 35, 43) } else { srgb(23, 25, 31) };
     let name_color = if selected { p.text } else { srgb(176, 180, 193) };
-    row().key(format!("layout-item-{idx}")).role("button").label(format!("{}，{} 个区域", layout.name, layout.zones.len()))
-        .focusable(true).w_full().h(ITEM_H).px(9.0).gap(10.0).center_y().radius(9.0)
+    let mut item = row().key(format!("layout-item-{idx}")).role("button").label(format!("{}，{} 个区域", layout.name, layout.zones.len()))
+        .focusable(true).w_full().h(ITEM_H).pl(9.0).pr(0.0).gap(10.0).center_y().radius(9.0)
         .fill(fill).hover_fill(hover).cursor(Cursor::Pointer)
         .on_press(move |s: &mut State| s.select_layout(idx))
         .child(thumb(layout, selected, p))
         .child(text(&layout.name).font(font(13.0, if selected { 640.0 } else { 520.0 })).color(name_color).max_lines(1))
+        .child(el().grow(1.0));
+    if selected {
+        item = item.child(delete_button(idx, can_delete, p));
+    }
+    item
+}
+
+/// 当前策略行右侧的减号，与上方「新建策略」的加号同列对齐。
+fn delete_button(idx: usize, can_delete: bool, p: &Palette) -> El {
+    let mut btn = row().key(format!("delete-layout-{idx}")).role("button").label("删除当前策略").focusable(can_delete)
+        .size(26.0, 26.0).center().radius(7.0).fill(white(0.0));
+    if can_delete {
+        btn = btn.hover_fill(srgb(37, 26, 29)).cursor(Cursor::Pointer)
+            .on_press(move |s: &mut State| s.delete_layout())
+            .child(text("−").font(font(18.0, 440.0)).color(p.text_dim));
+    } else {
+        btn = btn.disabled(true).child(text("−").font(font(18.0, 440.0)).color(srgb(56, 59, 68)));
+    }
+    btn
 }
 
 /// 30×20 的迷你屏幕：只画区域块，不加假菜单栏、不加文字。

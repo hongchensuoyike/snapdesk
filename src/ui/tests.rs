@@ -20,14 +20,18 @@ fn sidebar_clicks_switch_layouts_and_manage_layouts() {
     assert_eq!(rt.state.config.active_layout().name, "左右对半");
     assert_eq!(rt.state.config.layouts.len(), 6);
 
-    let (dl, _) = rt.presented("delete-layout").expect("删除按钮已显示");
+    let (np, _) = rt.presented("new-layout").expect("新建按钮已显示");
+    let (dl, _) = rt.presented("delete-layout-0").expect("减号删除按钮已显示");
+    assert!((dl[0] + dl[2] * 0.5 - (np[0] + np[2] * 0.5)).abs() < 1.0, "减号应与加号同列对齐: minus={dl:?} plus={np:?}");
+    assert!(dl[1] >= np[1] + np[3], "减号应位于加号下方的列表行里: minus={dl:?} plus={np:?}");
     let (ed, _) = rt.presented("desktop-edit").expect("全屏编辑按钮已显示");
-    assert!(dl[0] + dl[1] <= ed[0], "删除按钮应在全屏编辑左侧: delete={dl:?} edit={ed:?}");
-    assert!((dl[1] + dl[3] * 0.5 - (ed[1] + ed[3] * 0.5)).abs() < 1.0, "删除与全屏编辑应在同一行");
+    assert!(dl[0] + dl[1] < ed[0], "删除入口已从主区顶部移回左侧列表");
 
     rt.click("layout-item-2");
     step(&mut rt);
     assert_eq!(rt.state.config.active_layout().name, "三列并排");
+    assert!(rt.find("delete-layout-0").is_none(), "减号只跟随当前策略行");
+    assert!(rt.find("delete-layout-2").is_some(), "减号移动到新选中的策略行");
 
     rt.click("new-layout");
     step(&mut rt);
@@ -37,13 +41,13 @@ fn sidebar_clicks_switch_layouts_and_manage_layouts() {
 
     assert!(rt.find("duplicate-layout").is_none(), "复制按钮已删除");
 
-    rt.click("delete-layout");
+    rt.click("delete-layout-6");
     step(&mut rt);
     assert_eq!(rt.state.config.layouts.len(), 6);
     assert_eq!(rt.state.config.active_layout().name, "上下对半");
     assert_eq!(rt.state.name_edit.text, "上下对半");
 
-    rt.click("delete-layout");
+    rt.click("delete-layout-5");
     step(&mut rt);
     assert_eq!(rt.state.config.layouts.len(), 5);
 }
@@ -52,9 +56,7 @@ fn sidebar_clicks_switch_layouts_and_manage_layouts() {
 fn enable_switch_is_not_duplicated_in_main_window() {
     let rt = app();
     assert!(rt.find("enable-switch").is_none(), "主窗口不再重复放启用开关，统一由顶部系统栏菜单控制");
-    let (dl, _) = rt.presented("delete-layout").expect("删除按钮已显示");
-    let (ed, _) = rt.presented("desktop-edit").expect("全屏编辑按钮已显示");
-    assert!(dl[0] + dl[1] <= ed[0], "删除按钮应在全屏编辑左侧");
+    assert!(rt.find("delete-layout").is_none(), "删除不再以文字按钮放在主区顶部");
 }
 
 #[test]
