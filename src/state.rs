@@ -187,7 +187,7 @@ impl State {
         match self.engine.begin(&config) {
             BeginOutcome::Shown => { self.notice = None; }
             BeginOutcome::Disabled => { self.notice = Some(tr(lang, Key::NoticeDisabled).into()); }
-            BeginOutcome::AlreadyActive => {}
+            BeginOutcome::AlreadyActive | BeginOutcome::NotDragging => {}
             BeginOutcome::Unavailable => { self.notice = Some(tr(lang, Key::NoticeNoOverlay).into()); }
         }
         if !self.headless { self.permission_trusted = native::is_trusted(); }
@@ -234,7 +234,7 @@ impl State {
             BeginOutcome::Unavailable => {
                 self.notice = Some(tr(lang, Key::NoticeNoDesktopOverlay).into());
             }
-            BeginOutcome::Disabled | BeginOutcome::AlreadyActive => {}
+            BeginOutcome::Disabled | BeginOutcome::AlreadyActive | BeginOutcome::NotDragging => {}
         }
     }
 
